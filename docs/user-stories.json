@@ -66,10 +66,10 @@
       "title": "Clean article reading order without sidebar captions or citation noise",
       "story": "As a listener using Read Whole Page on Wikipedia or Google Search, I want narration to begin with the main body prose and skip right-floated figure captions, footnote brackets ([1], [notes 1]), and citation card metadata or raw Markdown tables.",
       "source": "Provided (DR-003 & DR-007 debug reports)",
-      "status": "in_progress",
-      "statusLabel": "Open · Logged from DR-003 & DR-007",
-      "relatedFiles": ["src/content/readability.js", "src/shared/text-processing.js"],
-      "acceptance": "Wikipedia Whole-Page reading starts on the lead paragraph instead of <figcaption>, strips sup.reference citation markers, and Google Search excludes right-hand citation cards containing raw Markdown table snippets."
+      "status": "verify",
+      "statusLabel": "Fix Built (113/113 Tests) · Needs Live Test",
+      "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
+      "acceptance": "Wikipedia Whole-Page starts on <header><h1> title and lead paragraph (skipping <figure>/<figcaption>, sup.reference, .infobox, .navbox, .reflist, [edit]); Google Search excludes embedded YouTube cards, right-hand citation rails, and raw Markdown tables."
     },
     {
       "id": "US-08",
@@ -87,9 +87,9 @@
       "story": "As a reader browsing across the web, I want VoxBridge to reliably extract and read major site families—search engines (Google, Bing, DuckDuckGo, Yahoo), wikis (Wikipedia/MediaWiki, Fandom), forums (Reddit, 4chan), long-form reading (AO3, news), and offline browser PDFs—verified by an automated fixture matrix.",
       "source": "Provided (architecture chat & DR-007 Discord discussion)",
       "status": "in_progress",
-      "statusLabel": "Planned · Roadmap",
+      "statusLabel": "Phase 1 Done (16 Site Fixtures · 113/113 Tests)",
       "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
-      "acceptance": "Automated DOM fixture tests cover each major site family in scripts/test.py, and browser PDF reading strategy (Firefox PDF.js text layer + Chrome PDF support plan) is validated."
+      "acceptance": "Phase 1 complete: 16 automated DOM fixtures across all 5 site families (Google, Bing, DDG, Yahoo, Wikipedia, Fandom, Docusaurus, Sphinx, New/Old Reddit, 4chan, HN, AO3, Substack, Medium, PDF.js) pass in scripts/test.py. Remaining: Phase 2 (Chrome PDF strategy) & Phase 3 (live smoke checks)."
     }
   ]
 }

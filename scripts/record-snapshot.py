@@ -61,7 +61,7 @@ FILE_META = {
     "scripts/build.py": (None, "Zero-dependency Python bundler that compiles src/ into dist/chrome/, dist/firefox/, .zip, and .xpi packages."),
     "scripts/fetch-kokoro-runtime.py": ("offscreen", "One-time downloader that fetches kokoro.mjs and ONNX Runtime WASM binaries into src/vendor/kokoro/ for MV3 compliance."),
     "scripts/record-snapshot.py": (None, "Git post-commit snapshot recorder that archives empirical codebase state and diffs automatically on every commit."),
-    "scripts/test.py": (None, "Zero-dependency 7-suite automated regression runner (74 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
+    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family automated regression runner (113 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
     "README.md": (None, "Install, build, and local server connection instructions."),
     ".gitignore": (None, "Keeps generated dist/ builds, large downloaded Kokoro binaries, and local .snapshots/ out of Git history."),
     "docs/user-stories.json": (None, "Structured list of user stories (provided & inferred), statuses, related files, and acceptance criteria tracked across chats."),
@@ -326,11 +326,11 @@ def build_issues(git_info: dict) -> list:
         },
         {
             "category": "verify",
-            "badge": "Open · High",
+            "badge": "Fix Built · Needs Live Test",
             "badgeClass": "status-verify",
             "title": "Sidebar citation noise: Wikipedia <figcaption>/[1] & Google YouTube/Markdown cards (DR-003, DR-007)",
-            "file": "src/content/readability.js · src/shared/text-processing.js",
-            "detail": "Wikipedia reads right-floated figure captions before the article intro and speaks [1]/[notes 1]; Google Search walks into embedded YouTube cards and raw Markdown tables in right-hand citation cards.",
+            "file": "src/content/readability.js · scripts/test.py",
+            "detail": "Fixed in readability.js alongside US-09 Phase 1 (16 site-family fixtures passing, 113/113 assertions). Reload extension and smoke-test live on Wikipedia and Google Search.",
         },
         {
             "category": "verify",
@@ -381,9 +381,9 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Permanent automated regression test suite added to repo",
+            "title": "Permanent automated test suite & 16-site-family matrix added (US-09 Phase 1)",
             "file": "scripts/test.py",
-            "detail": "7-suite zero-dependency runner (74 JS assertions + manifest, WASM, archive & syntax checks) runs in ~2 seconds via `python3 scripts/test.py`.",
+            "detail": "Zero-dependency runner (113 JS assertions across 16 major site-family DOM fixtures + manifest, WASM, archive & syntax checks) runs in ~2 seconds via `python3 scripts/test.py`.",
         })
 
     issues.extend([
@@ -623,8 +623,8 @@ def main():
             "authoredFiles": scan["authoredFiles"],
             "providers": 6,
             "packageSize": scan["packageSize"],
-            "testsLabel": "74 / 74 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
-            "focusLabel": "DR-007 fixes: 2x clip, pause & citations",
+            "testsLabel": "113 / 113 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
+            "focusLabel": "US-09 Phase 1 done · DR-007 2x/pause next",
         },
         "diff": diff,
         "segments": segments,

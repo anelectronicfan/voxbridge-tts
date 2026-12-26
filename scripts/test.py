@@ -825,6 +825,645 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
     assert(highlightsMap.has('voxbridge-spoken'), 'Highlighter creates CSS Custom Highlight');
   }
 
+  // ==========================================================================
+  // US-09 Site-Family Compatibility Matrix (5 Families, 16 Real-World Fixtures)
+  // ==========================================================================
+  print('\n=== Suite 6b: US-09 Site-Family Compatibility Matrix (16 Sites) ===');
+
+  // --- Family 1: Search Engines & AI Answers ---
+
+  // 1a. Google Search AI Overview with embedded YouTube card, right-hand citation Markdown table & #rhs (DR-007)
+  {
+    const { h, body } = createMockDOM('https://www.google.com/search?q=history+of+roblox');
+    body.appendChild(h('div', { id: 'top_nav', role: 'navigation' }, [h('a', {}, ['AI Mode']), h('a', {}, ['Images'])]));
+    body.appendChild(h('div', { id: 'rcnt' }, [
+      h('div', { id: 'center_col' }, [
+        h('div', { id: 'tads', 'data-text-ad': '1' }, [h('a', {}, ['Sponsored Roblox Promo'])]),
+        h('div', { id: 'm-x-content', 'data-subtree': 'aimfl' }, [
+          h('div', { 'data-subtree': 'aimc' }, [
+            h('div', { role: 'heading', 'aria-level': '2' }, ['AI Overview']),
+            h('div', { class: 'Y3BBE' }, [h('span', {}, ['Roblox began as a physics-inspired block-building project by David Baszucki and Erik Cassel in the mid-2000s, officially launching on September 1, 2006.'])]),
+            h('video-voyager', { 'data-vid': 'abc123XYZ', 'data-surl': 'https://www.youtube.com/watch?v=abc123XYZ' }, [
+              h('a', { href: 'https://www.youtube.com/watch?v=abc123XYZ' }, [
+                h('div', {}, ['The Entire History of Roblox in 12 Minutes']),
+                h('div', {}, ['76.9K views · 4 months ago']),
+                h('div', {}, ['YouTube · Neklo']),
+              ]),
+            ]),
+            h('div', { class: 'Y3BBE' }, [h('span', {}, ['By 2020 the platform expanded globally and went public via direct listing in 2021.'])]),
+            h('div', { 'data-crb': '1' }, [h('button', {}, ['Show more']), h('span', {}, ['AI responses may include mistakes.'])]),
+          ]),
+          h('div', { role: 'complementary', 'aria-label': 'Sources', 'data-subtree': 'aimhl' }, [
+            h('ul', { role: 'list' }, [
+              h('li', {}, [
+                h('a', { href: 'https://en.wikipedia.org/wiki/Roblox' }, [
+                  h('div', {}, ['Wikipedia']),
+                  h('div', {}, ['Roblox - Wikipedia']),
+                  h('div', {}, ['#### Roblox | | Roblox | | --- | --- | | Logo used since 2022 | | Developer | Roblox Corporation | |']),
+                ]),
+              ]),
+            ]),
+          ]),
+        ]),
+        h('div', { id: 'search', role: 'main' }, [
+          h('div', { id: 'rso' }, [
+            h('div', { class: 'g' }, [
+              h('a', { href: 'https://en.wikipedia.org/wiki/Roblox' }, [h('h3', {}, ['Roblox - Wikipedia'])]),
+              h('div', {}, ['Roblox is an online game platform and game creation system developed by Roblox Corporation.']),
+            ]),
+          ]),
+        ]),
+        h('div', { id: 'botstuff' }, [h('div', {}, ['People also search for']), h('div', {}, ['Minecraft'])]),
+      ]),
+      h('div', { id: 'rhs', role: 'complementary' }, [
+        h('div', {}, ['Video game platform · Initial release date: September 1, 2006']),
+      ]),
+    ]));
+    body.appendChild(h('div', { id: 'footcnt' }, [h('footer', {}, ['Send feedback'])]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Roblox began as a physics-inspired') && text.includes('went public via direct listing in 2021'), 'Google DR-007: keeps full AI Overview prose');
+    assert(!text.includes('Entire History of Roblox in 12 Minutes') && !text.includes('76.9K views') && !text.includes('YouTube · Neklo'), 'Google DR-007: strips embedded YouTube card');
+    assert(!text.includes('#### Roblox') && !text.includes('| --- |') && !text.includes('Logo used since 2022'), 'Google DR-007: strips right-hand citation Markdown table');
+    assert(!text.includes('Sponsored Roblox Promo') && !text.includes('People also search for') && !text.includes('Initial release date'), 'Google DR-007: strips ads, #botstuff, and #rhs sidebar');
+  }
+
+  // 1b. Bing Search + Copilot Answer
+  {
+    const { h, body } = createMockDOM('https://www.bing.com/search?q=history+of+roblox');
+    body.appendChild(h('header', { id: 'b_header' }, [h('nav', { class: 'b_magellan' }, [h('a', {}, ['All']), h('a', {}, ['Copilot'])])]));
+    body.appendChild(h('div', { id: 'b_content' }, [
+      h('main', { 'aria-label': 'Search Results' }, [
+        h('ol', { id: 'b_results' }, [
+          h('li', { class: 'b_ad b_adTop' }, [h('h2', {}, [h('a', {}, ['Ad · Play Online Games Free'])]), h('p', {}, ['Sponsored ad copy that must be skipped.'])]),
+          h('li', { class: 'b_ans b_top b_copilot' }, [
+            h('div', { class: 'b_wpt_bg' }, [
+              h('h2', {}, ['Copilot Answer']),
+              h('p', {}, ['Roblox was founded by David Baszucki and Erik Cassel in 2004 under the name DynaBlocks before launching as Roblox in 2006.']),
+            ]),
+            h('div', { class: 'gs_cit', role: 'complementary' }, [h('a', { href: 'https://en.wikipedia.org/wiki/Roblox' }, ['Wikipedia · Roblox'])]),
+            h('div', { class: 'b_bop' }, [h('button', {}, ['Like'])]),
+          ]),
+          h('li', { class: 'b_algo' }, [
+            h('h2', {}, [h('a', { href: 'https://en.wikipedia.org/wiki/Roblox' }, ['Roblox - Wikipedia'])]),
+            h('div', { class: 'b_caption' }, [
+              h('div', { class: 'b_attribution' }, [h('cite', {}, ['https://en.wikipedia.org/wiki/Roblox'])]),
+              h('p', {}, ['Roblox is an online game platform and game creation system developed by Roblox Corporation.']),
+            ]),
+          ]),
+          h('li', { class: 'b_rs' }, [h('h2', {}, ['Related searches']), h('ul', {}, [h('li', {}, [h('a', {}, ['when was roblox made'])])])]),
+          h('li', { class: 'b_pag' }, [h('nav', {}, [h('a', {}, ['1']), h('a', {}, ['Next'])])]),
+        ]),
+      ]),
+      h('aside', {}, [h('ol', { id: 'b_context' }, [h('li', { class: 'b_ans' }, [h('p', {}, ['Headquarters: San Mateo, California.'])])])]),
+    ]));
+    body.appendChild(h('footer', { id: 'b_footer' }, [h('span', {}, ['© 2026 Microsoft'])]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Copilot Answer') && text.includes('founded by David Baszucki') && text.includes('Roblox is an online game platform'), 'Bing: captures Copilot answer and organic results');
+    assert(!text.includes('Sponsored ad copy') && !text.includes('Wikipedia · Roblox') && !text.includes('Related searches') && !text.includes('Headquarters: San Mateo') && !text.includes('Microsoft'), 'Bing: excludes ads, citations, related searches, sidebar & footer');
+  }
+
+  // 1c. DuckDuckGo + Search Assist
+  {
+    const { h, body } = createMockDOM('https://duckduckgo.com/?q=history+of+roblox');
+    body.appendChild(h('header', { id: 'header_wrapper' }, [h('nav', {}, [h('a', {}, ['All']), h('a', {}, ['Duck.ai'])])]));
+    body.appendChild(h('div', { id: 'react-layout' }, [
+      h('section', { 'data-testid': 'mainline' }, [
+        h('div', { 'data-testid': 'duckassist' }, [
+          h('h2', {}, ['Search Assist']),
+          h('p', {}, ['Roblox was created by David Baszucki and Erik Cassel in 2004 and officially released in 2006 as a user-generated gaming platform.']),
+          h('div', { 'data-testid': 'duckassist-sources' }, [h('a', {}, ['Wikipedia Citation Source'])]),
+          h('div', { 'data-testid': 'duckassist-feedback' }, [h('button', {}, ['Helpful'])]),
+        ]),
+        h('ol', { class: 'react-results--main' }, [
+          h('li', { 'data-layout': 'ad' }, [
+            h('article', { 'data-testid': 'ad' }, [h('span', { 'data-testid': 'ad-badge' }, ['Ad']), h('h2', {}, [h('a', {}, ['Sponsored Game Builder Promo'])]), h('div', {}, ['Build games fast with our sponsored toolkit.'])]),
+          ]),
+          h('li', { 'data-layout': 'organic' }, [
+            h('article', { 'data-testid': 'result' }, [
+              h('h2', {}, [h('a', { 'data-testid': 'result-title-a' }, ['Roblox - Wikipedia'])]),
+              h('div', { 'data-result': 'snippet' }, ['Roblox is an online game platform and game creation system developed by Roblox Corporation that lets users play games created by other users.']),
+            ]),
+          ]),
+          h('li', { 'data-layout': 'organic' }, [
+            h('article', { 'data-testid': 'result' }, [
+              h('h2', {}, [h('a', { 'data-testid': 'result-title-a' }, ['Roblox Corporate History'])]),
+              h('div', { 'data-result': 'snippet' }, ['From DynaBlocks to a global immersive platform connecting millions of daily creators worldwide.']),
+            ]),
+          ]),
+        ]),
+        h('div', { 'data-testid': 'related-searches' }, [h('h3', {}, ['Related Searches']), h('a', {}, ['roblox release date'])]),
+      ]),
+      h('section', { 'data-testid': 'sidebar', role: 'complementary' }, [
+        h('div', { class: 'module--about' }, [h('h2', {}, ['Roblox']), h('p', {}, ['Sidebar encyclopedia card with stock ticker RBLX.'])]),
+      ]),
+    ]));
+    body.appendChild(h('footer', {}, [h('span', {}, ['Privacy, simplified.'])]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Search Assist') && text.includes('created by David Baszucki') && text.includes('Roblox Corporate History'), 'DuckDuckGo: picks mainline (not single article) with Search Assist + all results');
+    assert(!text.includes('Sponsored Game Builder Promo') && !text.includes('Wikipedia Citation Source') && !text.includes('Related Searches') && !text.includes('Sidebar encyclopedia card'), 'DuckDuckGo: excludes ads, sources, related searches & sidebar');
+  }
+
+  // 1d. Yahoo Search (div-only layout)
+  {
+    const { h, body } = createMockDOM('https://search.yahoo.com/search?p=history+of+roblox');
+    body.appendChild(h('div', { id: 'hd', role: 'banner' }, [h('nav', {}, [h('a', {}, ['All']), h('a', {}, ['Images'])])]));
+    body.appendChild(h('div', { id: 'bd' }, [
+      h('div', { id: 'cols' }, [
+        h('div', { id: 'left' }, [
+          h('div', { id: 'main' }, [
+            h('div', { class: 'searchSuperTop' }, [h('div', { class: 'dd Ad' }, [h('a', {}, ['Super Top Sponsored Deal'])])]),
+            h('ol', { class: 'searchCenterTopAds' }, [h('li', {}, [h('div', { class: 'dd Ad' }, [h('p', {}, ['Host your game servers today with sponsored discount.'])])])]),
+            h('div', { id: 'web' }, [
+              h('ol', { class: 'searchCenterMiddle' }, [
+                h('li', {}, [
+                  h('div', { class: 'dd algo algo-sr' }, [
+                    h('div', { class: 'compTitle' }, [h('h3', { class: 'title' }, [h('a', {}, ['Roblox - Wikipedia'])])]),
+                    h('div', { class: 'compText aAbs' }, [h('p', {}, ['Roblox is an online game platform and game creation system developed by Roblox Corporation, originally created in 2004.'])]),
+                  ]),
+                ]),
+                h('li', {}, [
+                  h('div', { class: 'dd algo algo-sr' }, [
+                    h('div', { class: 'compTitle' }, [h('h3', { class: 'title' }, [h('a', {}, ['History of Roblox | Britannica'])])]),
+                    h('div', { class: 'compText aAbs' }, [h('p', {}, ['Founders David Baszucki and Erik Cassel built the early physics sandbox before opening the platform.'])]),
+                  ]),
+                ]),
+                h('li', {}, [h('div', { class: 'dd AlsoTry' }, [h('h3', {}, ['Related searches']), h('ul', {}, [h('li', {}, [h('a', {}, ['roblox history timeline'])])])])]),
+              ]),
+            ]),
+            h('ol', { class: 'searchCenterBottomAds' }, [h('li', {}, [h('div', { class: 'dd Ad' }, [h('p', {}, ['Bottom Sponsored Ad'])])])]),
+            h('div', { class: 'searchCenterFooter' }, [h('div', { class: 'compPagination' }, [h('a', {}, ['1']), h('a', { class: 'next' }, ['Next'])])]),
+          ]),
+        ]),
+        h('div', { id: 'right', role: 'complementary' }, [
+          h('div', { class: 'searchRightTop' }, [h('p', {}, ['Right-rail sidebar Knowledge Panel summary with stock quotes that should not interrupt main results.'])]),
+        ]),
+      ]),
+    ]));
+    body.appendChild(h('div', { id: 'ft', role: 'contentinfo' }, [h('span', {}, ['© 2026 Yahoo'])]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Roblox is an online game platform') && text.includes('Founders David Baszucki and Erik Cassel'), 'Yahoo: extracts main #web results cleanly');
+    assert(!text.includes('Super Top Sponsored Deal') && !text.includes('sponsored discount') && !text.includes('Bottom Sponsored Ad') && !text.includes('Related searches') && !text.includes('Right-rail sidebar'), 'Yahoo: excludes top/bottom ads, AlsoTry, pagination & #right sidebar');
+  }
+
+  // --- Family 2: Wikis & Docs Frameworks ---
+
+  // 2a. Wikipedia Vector 2022 (DR-003: <header><h1> title, leading <figure>, sup.reference, infobox, navbox, reflist, [edit])
+  {
+    const { h, body } = createMockDOM('https://en.wikipedia.org/wiki/Causal_loop_diagram');
+    body.appendChild(h('a', { class: 'mw-jump-link', href: '#bodyContent' }, ['Jump to content']));
+    body.appendChild(h('main', { id: 'content', class: 'mw-body' }, [
+      h('header', { class: 'mw-body-header vector-page-titlebar' }, [
+        h('h1', { id: 'firstHeading', class: 'firstHeading mw-first-heading' }, [h('span', { class: 'mw-page-title-main' }, ['Causal loop diagram'])]),
+      ]),
+      h('div', { class: 'vector-page-toolbar' }, [h('a', {}, ['Article']), h('a', {}, ['View history'])]),
+      h('div', { id: 'bodyContent' }, [
+        h('div', { id: 'siteSub' }, ['From Wikipedia, the free encyclopedia']),
+        h('div', { id: 'mw-content-text' }, [
+          h('div', { class: 'mw-parser-output' }, [
+            h('div', { class: 'shortdescription noprint' }, ['Type of diagram']),
+            h('div', { role: 'note', class: 'hatnote' }, ['For other uses, see CLD (disambiguation).']),
+            h('table', { class: 'metadata ambox' }, [h('tr', {}, [h('td', {}, ['This article needs additional citations for verification.'])])]),
+            h('table', { class: 'infobox' }, [h('tr', {}, [h('th', {}, ['Field']), h('td', {}, ['System dynamics — ' + 'x'.repeat(650)])])]),
+            h('figure', { class: 'mw-default-size mw-halign-right', typeof: 'mw:File/Thumb' }, [
+              h('figcaption', {}, ['Example of a positive reinforcing loop between two values.', h('sup', { class: 'reference' }, [h('a', {}, ['[notes 1]'])])]),
+            ]),
+            h('p', {}, [
+              'A ', h('b', {}, ['causal loop diagram']), ' (CLD) is a causal diagram that visualizes how different variables in a system are causally interrelated.',
+              h('sup', { class: 'reference' }, [h('a', {}, ['[1]'])]),
+            ]),
+            h('div', { id: 'toc', class: 'toc' }, [h('ul', {}, [h('li', {}, ['1 History — ' + 'Section '.repeat(100)])])]),
+            h('div', { class: 'mw-heading mw-heading2' }, [
+              h('h2', { id: 'History' }, ['History']),
+              h('span', { class: 'mw-editsection' }, ['[', h('a', {}, ['edit']), ']']),
+            ]),
+            h('p', {}, ['Jay Forrester pioneered system dynamics modeling at MIT during the late 1950s to study industrial feedback behavior.']),
+            h('div', { class: 'reflist mw-references-wrap' }, [h('ol', { class: 'references' }, [h('li', {}, ['^ Meadows, Donella (2008). Thinking in Systems. ' + 'Ref detail. '.repeat(60)])])]),
+            h('div', { class: 'navbox' }, [h('table', {}, [h('tr', {}, [h('td', {}, ['Systems theory topics: Cybernetics — ' + 'Link '.repeat(130)])])])]),
+          ]),
+        ]),
+        h('div', { id: 'catlinks', class: 'catlinks' }, ['Categories: Diagrams']),
+        h('div', { class: 'printfooter' }, ['Retrieved from https://en.wikipedia.org']),
+      ]),
+    ]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.startsWith('Causal loop diagram'), 'Wikipedia DR-003: preserves <header><h1> title at start');
+    assert(text.includes('A causal loop diagram (CLD) is a causal diagram that visualizes how different variables in a system are causally interrelated.'), 'Wikipedia DR-003: reads lead paragraph cleanly');
+    assert(text.includes('History') && text.includes('Jay Forrester pioneered system dynamics modeling'), 'Wikipedia DR-003: reads sections in order');
+    assert(!text.includes('Example of a positive reinforcing loop') && !text.includes('[notes 1]') && !text.includes('[1]') && !text.includes('[edit]'), 'Wikipedia DR-003: strips figure caption, footnotes & [edit]');
+    assert(!text.includes('From Wikipedia') && !text.includes('For other uses') && !text.includes('additional citations') && !text.includes('Meadows, Donella') && !text.includes('Systems theory topics') && !text.includes('Categories:'), 'Wikipedia DR-003: strips chrome, infobox, hatnote, ambox, large reflist & navbox');
+  }
+
+  // 2b. Fandom / Wikia (MediaWiki-derived)
+  {
+    const { h, body } = createMockDOM('https://lotr.fandom.com/wiki/Gandalf');
+    body.appendChild(h('div', { class: 'fandom-sticky-header' }, [h('span', {}, ['The One Wiki to Rule Them All'])]));
+    body.appendChild(h('main', { class: 'page__main' }, [
+      h('div', { class: 'page-header' }, [
+        h('div', { class: 'page-header__meta' }, [h('div', { class: 'page-header__categories' }, ['in: Characters, Maiar'])]),
+        h('div', { class: 'page-header__actions' }, [h('a', {}, ['View source']), h('a', {}, ['Comments (42)'])]),
+        h('h1', { id: 'firstHeading', class: 'page-header__title' }, ['Gandalf']),
+      ]),
+      h('div', { id: 'content', class: 'page-content' }, [
+        h('div', { id: 'mw-content-text' }, [
+          h('div', { class: 'mw-parser-output' }, [
+            h('aside', { class: 'portable-infobox' }, [h('h2', {}, ['Gandalf the Grey'])]),
+            h('figure', { class: 'thumb tright' }, [h('figcaption', { class: 'thumbcaption' }, ['Gandalf arriving in the Shire by cart.'])]),
+            h('p', {}, ['Gandalf, known as the Grey and later the White, was one of the five Istari sent to Middle-earth during the Third Age.', h('sup', { class: 'reference' }, [h('a', {}, ['[1]'])])]),
+            h('h2', {}, [h('span', { class: 'mw-headline' }, ['Biography']), h('span', { class: 'mw-editsection' }, ['[', h('a', {}, ['Edit']), ']'])]),
+            h('p', {}, ['Before taking mortal form as an old wizard, he dwelt in Valinor under the name Olorin.']),
+          ]),
+        ]),
+      ]),
+      h('div', { id: 'articleComments', class: 'article-comments' }, [h('p', {}, ['User123: Best wizard ever! ' + 'Great character comment. '.repeat(35)])]),
+    ]));
+    body.appendChild(h('div', { id: 'mixed-content-footer', class: 'mcf-wrapper' }, [h('h2', {}, ['Fan Feed'])]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.startsWith('Gandalf') && text.includes('one of the five Istari') && text.includes('dwelt in Valinor'), 'Fandom: extracts title and article prose');
+    assert(!text.includes('in: Characters') && !text.includes('View source') && !text.includes('Gandalf arriving in the Shire') && !text.includes('[Edit]') && !text.includes('User123') && !text.includes('Fan Feed'), 'Fandom: strips header meta, figure caption, large comments & fan feed');
+  }
+
+  // 2c. Docusaurus v3 (<article> with <header><h1>, .hash-link, version badge, admonition)
+  {
+    const { h, body } = createMockDOM('https://docusaurus.io/docs/installation');
+    body.appendChild(h('aside', { class: 'theme-doc-sidebar-container' }, [h('ul', {}, [h('li', {}, ['Sidebar Intro'])])]));
+    body.appendChild(h('main', { class: 'docMainContainer' }, [
+      h('article', {}, [
+        h('nav', { class: 'theme-doc-breadcrumbs' }, [h('ul', {}, [h('li', {}, ['Getting Started'])])]),
+        h('span', { class: 'theme-doc-version-badge' }, ['Version: 3.5']),
+        h('div', { class: 'theme-doc-markdown markdown' }, [
+          h('header', {}, [h('h1', {}, ['Installation'])]),
+          h('p', {}, ['Docusaurus is a modern static site generator that helps you ship documentation sites quickly using React and Markdown.']),
+          h('h2', { id: 'requirements' }, ['Requirements', h('a', { class: 'hash-link', href: '#requirements' }, ['#'])]),
+          h('p', {}, ['Node.js version 18.0 or above is required before scaffolding your project workspace.']),
+          h('div', { class: 'theme-admonition' }, [h('p', {}, ['Tip: Use nvm to switch Node versions seamlessly.'])]),
+        ]),
+        h('footer', { class: 'theme-doc-footer' }, [h('a', {}, ['Edit this page'])]),
+      ]),
+      h('nav', { class: 'pagination-nav' }, [h('a', {}, ['Next: Configuration'])]),
+    ]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.startsWith('Installation') && text.includes('modern static site generator') && text.includes('Tip: Use nvm'), 'Docusaurus: preserves <header><h1> title, body & admonitions');
+    assert(!text.includes('Version: 3.5') && !text.includes('Requirements#') && !text.includes('Getting Started') && !text.includes('Edit this page') && !text.includes('Next: Configuration'), 'Docusaurus: strips version badge, hash-link #, breadcrumbs & footer');
+  }
+
+  // 2d. Sphinx / ReadTheDocs (.headerlink ¶, .viewcode-link [source], .footnote-reference)
+  {
+    const { h, body } = createMockDOM('https://docs.python-requests.org/en/latest/user/quickstart/');
+    body.appendChild(h('nav', { class: 'wy-nav-side' }, [h('a', {}, ['Requests Docs'])]));
+    body.appendChild(h('div', { role: 'main', class: 'document' }, [
+      h('section', { id: 'quickstart' }, [
+        h('h1', {}, ['Quickstart', h('a', { class: 'headerlink', href: '#quickstart' }, ['¶'])]),
+        h('p', {}, ['Requests allows you to send HTTP/1.1 requests extremely easily without manually adding query strings.', h('a', { class: 'footnote-reference' }, ['[1]'])]),
+        h('dl', { class: 'py function' }, [
+          h('dt', { class: 'sig' }, ['requests.get(url, params=None)', h('span', { class: 'viewcode-link' }, ['[source]']), h('a', { class: 'headerlink' }, ['¶'])]),
+          h('dd', {}, [h('p', {}, ['Sends a GET request and returns a Response object.'])]),
+        ]),
+      ]),
+    ]));
+    body.appendChild(h('div', { class: 'rst-versions', role: 'note' }, ['v: latest — Downloads']));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Quickstart') && text.includes('send HTTP/1.1 requests') && text.includes('Sends a GET request'), 'Sphinx/RTD: extracts docs and API descriptions');
+    assert(!text.includes('¶') && !text.includes('[source]') && !text.includes('[1]') && !text.includes('v: latest') && !text.includes('Requests Docs'), 'Sphinx/RTD: strips pilcrow ¶, [source], footnotes, nav & version widget');
+  }
+
+  // --- Family 3: Forums & Imageboards ---
+
+  // 3a. New Reddit (<shreddit-post> & <shreddit-comment> open Shadow DOM + slots)
+  {
+    const { h, body } = createMockDOM('https://www.reddit.com/r/webdev/comments/abc/local_tts/');
+    body.appendChild(h('div', { id: 'left-sidebar-container', role: 'navigation' }, [h('a', {}, ['Explore Communities'])]));
+
+    const post = h('shreddit-post', { id: 't3_abc' }, []);
+    const creditSlotEl = h('div', { slot: 'credit-bar' }, [h('a', {}, ['r/webdev']), h('faceplate-timeago', {}, ['5 hr. ago']), h('a', {}, ['u/alice'])]);
+    const titleSlotEl = h('h1', { slot: 'title' }, ['Local WebGPU TTS Benchmarks']);
+    const flairSlotEl = h('shreddit-post-flair', { slot: 'post-flair' }, [h('span', {}, ['Discussion'])]);
+    const bodySlotEl = h('div', { slot: 'text-body' }, [h('div', { class: 'md' }, [h('p', {}, ['We benchmarked quantized neural speech models running directly inside browser tabs with zero cloud latency.'])])]);
+    post.appendChild(creditSlotEl); post.appendChild(titleSlotEl); post.appendChild(flairSlotEl); post.appendChild(bodySlotEl);
+    const postSr = post.attachShadow();
+    const sCredit = h('slot', { name: 'credit-bar' }, []); sCredit._assignedNodes = [creditSlotEl]; creditSlotEl.assignedSlot = sCredit;
+    const sTitle = h('slot', { name: 'title' }, []); sTitle._assignedNodes = [titleSlotEl]; titleSlotEl.assignedSlot = sTitle;
+    const sFlair = h('slot', { name: 'post-flair' }, []); sFlair._assignedNodes = [flairSlotEl]; flairSlotEl.assignedSlot = sFlair;
+    const sBody = h('slot', { name: 'text-body' }, []); sBody._assignedNodes = [bodySlotEl]; bodySlotEl.assignedSlot = sBody;
+    postSr.appendChild(sCredit); postSr.appendChild(sTitle); postSr.appendChild(sFlair); postSr.appendChild(sBody);
+    postSr.appendChild(h('div', { 'data-testid': 'action-row' }, [h('faceplate-number', {}, ['1.4K']), h('shreddit-post-share-button', {}, ['Share'])]));
+
+    const c1 = h('shreddit-comment', { thingid: 't1_c1' }, []);
+    const c1Meta = h('div', { slot: 'commentMeta' }, [h('a', {}, ['bob']), h('faceplate-timeago', {}, ['3h ago'])]);
+    const c1Body = h('div', { slot: 'comment' }, [h('p', {}, ['FP32 on WebGPU cut time-to-first-audio in half on Apple Silicon laptops.'])]);
+    const c1Act = h('shreddit-comment-action-row', { slot: 'actionRow' }, [h('faceplate-number', {}, ['312']), h('span', {}, ['Reply'])]);
+    c1.appendChild(c1Meta); c1.appendChild(c1Body); c1.appendChild(c1Act);
+    const c1Sr = c1.attachShadow();
+    const sc1Meta = h('slot', { name: 'commentMeta' }, []); sc1Meta._assignedNodes = [c1Meta]; c1Meta.assignedSlot = sc1Meta;
+    const sc1Body = h('slot', { name: 'comment' }, []); sc1Body._assignedNodes = [c1Body]; c1Body.assignedSlot = sc1Body;
+    const sc1Act = h('slot', { name: 'actionRow' }, []); sc1Act._assignedNodes = [c1Act]; c1Act.assignedSlot = sc1Act;
+    c1Sr.appendChild(sc1Meta); c1Sr.appendChild(sc1Body); c1Sr.appendChild(sc1Act);
+
+    body.appendChild(h('main', { id: 'main-content' }, [
+      post,
+      h('shreddit-comments-sort-dropdown', {}, [h('span', {}, ['Sort by: Best'])]),
+      h('shreddit-comment-tree', { id: 'comment-tree' }, [c1]),
+    ]));
+    body.appendChild(h('aside', { id: 'right-sidebar-container' }, [h('p', {}, ['Community rules and 980K members.'])]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Local WebGPU TTS Benchmarks') && text.includes('benchmarked quantized neural speech') && text.includes('FP32 on WebGPU cut time-to-first-audio'), 'New Reddit: extracts Shadow DOM post title, body & comments');
+    assert(!text.includes('r/webdev') && !text.includes('5 hr. ago') && !text.includes('Discussion') && !text.includes('1.4K') && !text.includes('Sort by: Best') && !text.includes('312') && !text.includes('Community rules'), 'New Reddit: strips credit-bar, flair, votes, sort dropdown & sidebars');
+  }
+
+  // 3b. Old Reddit (form.usertext wraps .usertext-body + .side sidebar with h1)
+  {
+    const { h, body } = createMockDOM('https://old.reddit.com/r/programming/comments/old1/pure_html/');
+    body.appendChild(h('div', { id: 'header', role: 'banner' }, [h('a', {}, ['all'])]));
+    body.appendChild(h('div', { class: 'side' }, [
+      h('div', { class: 'titlebox' }, [
+        h('h1', { class: 'hover redditname' }, [h('a', {}, ['programming'])]),
+        h('span', { class: 'subscribers' }, ['6,200,000 readers']),
+        h('form', { class: 'usertext' }, [h('div', { class: 'usertext-body' }, [h('div', { class: 'md' }, [h('p', {}, ['Sidebar posting guidelines.'])])])]),
+      ]),
+    ]));
+    body.appendChild(h('div', { class: 'content', role: 'main' }, [
+      h('div', { id: 'siteTable' }, [
+        h('div', { class: 'thing link self' }, [
+          h('div', { class: 'midcol' }, [h('div', { class: 'score' }, ['412'])]),
+          h('div', { class: 'entry' }, [
+            h('p', { class: 'title' }, [h('a', { class: 'title' }, ['Why Pure HTML Forums Age Well']), h('span', { class: 'domain' }, ['(self.programming)'])]),
+            h('p', { class: 'tagline' }, ['submitted 4 hours ago by alice']),
+            h('ul', { class: 'flat-list buttons' }, [h('li', {}, [h('a', {}, ['87 comments'])]), h('li', {}, [h('a', {}, ['report'])])]),
+            h('div', { class: 'expando' }, [
+              h('form', { class: 'usertext warn-on-unload' }, [
+                h('div', { class: 'usertext-body' }, [h('div', { class: 'md' }, [h('p', {}, ['Server-rendered HTML threads load instantaneously and stay readable without heavy client bundles.'])])]),
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+      h('div', { class: 'commentarea' }, [
+        h('div', { class: 'menuarea' }, [h('span', {}, ['sorted by: best'])]),
+        h('form', { class: 'usertext cloneable' }, [h('div', { class: 'usertext-edit' }, [h('textarea', {}, ['Draft reply']), h('button', {}, ['save'])])]),
+        h('div', { class: 'thing comment' }, [
+          h('div', { class: 'entry' }, [
+            h('p', { class: 'tagline' }, ['[–] bob 95 points 3 hours ago']),
+            h('form', { class: 'usertext warn-on-unload' }, [
+              h('div', { class: 'usertext-body' }, [h('div', { class: 'md' }, [h('p', {}, ['Classic markup makes keyboard navigation and screen readers effortless to maintain.'])])]),
+            ]),
+            h('ul', { class: 'flat-list buttons' }, [h('li', {}, [h('a', {}, ['permalink'])]), h('li', {}, [h('a', {}, ['reply'])])]),
+          ]),
+        ]),
+      ]),
+    ]));
+    body.appendChild(h('div', { class: 'footer-parent' }, [h('p', {}, ['User Agreement'])]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Why Pure HTML Forums Age Well') && text.includes('Server-rendered HTML threads load instantaneously') && text.includes('Classic markup makes keyboard navigation'), 'Old Reddit: reads post title, form.usertext OP & comment bodies');
+    assert(!text.startsWith('programming') && !text.includes('Sidebar posting guidelines') && !text.includes('412') && !text.includes('self.programming') && !text.includes('submitted 4 hours ago') && !text.includes('sorted by: best') && !text.includes('permalink') && !text.includes('User Agreement'), 'Old Reddit: excludes .side H1/guidelines, scores, taglines & buttons');
+  }
+
+  // 3c. 4chan (form#delform wraps .board > .thread; keep OP subject & greentext, strip postInfo/fileText/quotelinks)
+  {
+    const { h, body } = createMockDOM('https://boards.4chan.org/g/thread/98765432');
+    body.appendChild(h('div', { id: 'boardNavDesktop' }, ['[a / g / v]']));
+    body.appendChild(h('div', { class: 'boardBanner' }, [h('div', { class: 'boardTitle' }, ['/g/ - Technology'])]));
+    body.appendChild(h('div', { class: 'navLinks' }, ['[Catalog]']));
+    body.appendChild(h('form', { name: 'post' }, [h('textarea', {}, ['Reply box'])]));
+    body.appendChild(h('form', { name: 'delform', id: 'delform' }, [
+      h('div', { class: 'board' }, [
+        h('div', { class: 'thread', id: 't98765432' }, [
+          h('div', { class: 'postContainer opContainer' }, [
+            h('div', { class: 'post op' }, [
+              h('div', { class: 'fileText' }, ['File: tts-bench.png (420 KB, 1920x1080)']),
+              h('div', { class: 'postInfo desktop' }, [
+                h('span', { class: 'subject' }, ['Local Neural TTS Thread']),
+                h('span', { class: 'nameBlock' }, [h('span', { class: 'name' }, ['Anonymous'])]),
+                h('span', { class: 'dateTime' }, ['12/26/26(Sat)14:30:05']),
+                h('span', { class: 'postNum' }, ['No.98765432']),
+                h('div', { class: 'backlink' }, [h('a', { class: 'quotelink' }, ['>>98765433'])]),
+              ]),
+              h('blockquote', { class: 'postMessage' }, ['Has anyone tried running Kokoro locally in the browser with ONNX WebGPU? Curious how fast it generates long articles.']),
+            ]),
+          ]),
+          h('div', { class: 'postContainer replyContainer' }, [
+            h('div', { class: 'sideArrows' }, ['>>']),
+            h('div', { class: 'post reply' }, [
+              h('div', { class: 'postInfo desktop' }, [
+                h('span', { class: 'nameBlock' }, ['Anonymous']),
+                h('span', { class: 'postNum' }, ['No.98765433']),
+              ]),
+              h('div', { class: 'fileText' }, ['File: profile.jpg (185 KB, 1200x800)']),
+              h('blockquote', { class: 'postMessage' }, [
+                h('a', { class: 'quotelink' }, ['>>98765432']),
+                h('br', {}),
+                h('span', { class: 'quote' }, ['>running on CPU only is painful']),
+                h('br', {}),
+                'Switch to fp32 on WebGPU and it streams faster than real time with zero stutter.',
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+      h('div', { class: 'bottomCtrl' }, [h('span', {}, ['Delete Post'])]),
+    ]));
+    body.appendChild(h('div', { id: 'absbot' }, ['All trademarks and copyrights on this page.']));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Local Neural TTS Thread') && text.includes('running Kokoro locally') && text.includes('running on CPU only is painful') && text.includes('streams faster than real time'), '4chan: reads form#delform thread subject, OP, greentext & replies');
+    assert(!text.includes('/g/ - Technology') && !text.includes('tts-bench.png') && !text.includes('Anonymous') && !text.includes('98765432') && !text.includes('>>') && !text.includes('Delete Post') && !text.includes('trademarks'), '4chan: strips board chrome, fileText, postInfo metadata & >>quotelinks');
+  }
+
+  // 3d. Hacker News (pure table layout: #hnmain > tr#bigbox > .fatitem + .comment-tree)
+  {
+    const { h, body } = createMockDOM('https://news.ycombinator.com/item?id=42000001');
+    document.title = 'Ask HN: Best practices | Hacker News';
+    body.appendChild(h('table', { id: 'hnmain' }, [
+      h('tbody', {}, [
+        h('tr', {}, [h('td', {}, [h('span', { class: 'pagetop' }, [h('b', {}, ['Hacker News']), h('a', {}, ['submit']), h('a', {}, ['login'])])])]),
+        h('tr', { id: 'bigbox' }, [
+          h('td', {}, [
+            h('table', { class: 'fatitem' }, [
+              h('tbody', {}, [
+                h('tr', { class: 'athing submission' }, [
+                  h('td', { class: 'title' }, [h('span', { class: 'titleline' }, [h('a', {}, ['Ask HN: Best practices for local neural TTS in browsers?']), h('span', { class: 'sitebit comhead' }, ['(example.com)'])])]),
+                ]),
+                h('tr', {}, [h('td', { class: 'subtext' }, [h('span', { class: 'subline' }, ['284 points by alice 5 hours ago | favorite | 94 comments'])])]),
+                h('tr', {}, [h('td', {}, [h('div', { class: 'toptext' }, ['We are building an open-source extension that runs ONNX speech synthesis locally.'])])]),
+              ]),
+            ]),
+            h('table', { class: 'comment-tree' }, [
+              h('tbody', {}, [
+                h('tr', { class: 'athing comtr' }, [
+                  h('td', { class: 'default' }, [
+                    h('span', { class: 'comhead' }, ['bob 4 hours ago | parent | [–]']),
+                    h('div', { class: 'commtext' }, ['Q8 quantization hits the sweet spot between fidelity and WASM throughput.', h('div', { class: 'reply' }, [h('a', {}, ['reply'])])]),
+                  ]),
+                ]),
+                h('tr', { class: 'athing comtr' }, [
+                  h('td', { class: 'default' }, [
+                    h('span', { class: 'comhead' }, ['carol 2 hours ago | root | [–]']),
+                    h('div', { class: 'commtext' }, ['Pre-synthesizing one chunk ahead completely hides model inference jitter.', h('div', { class: 'reply' }, [h('a', {}, ['reply'])])]),
+                  ]),
+                ]),
+              ]),
+            ]),
+          ]),
+        ]),
+        h('tr', {}, [h('td', {}, [h('span', { class: 'yclinks' }, ['Guidelines | FAQ | Security'])])]),
+      ]),
+    ]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Ask HN: Best practices for local neural TTS') && text.includes('open-source extension') && text.includes('Q8 quantization hits the sweet spot') && text.includes('Pre-synthesizing one chunk ahead'), 'Hacker News: extracts title, OP & all comments from table layout');
+    assert(!text.includes('Hacker News') && !text.includes('example.com') && !text.includes('284 points') && !text.includes('bob 4 hours ago') && !text.includes('reply') && !text.includes('Guidelines'), 'Hacker News: strips pagetop, sitebit, subtext, comhead, reply & yclinks');
+  }
+
+  // --- Family 4: Long-Form Reading (AO3, Substack, Medium) ---
+
+  // 4a. AO3 (Archive of Our Own: #workskin root, skip site-logo h1, dl.work.meta, #feedback/#kudos/large comments)
+  {
+    const { h, body } = createMockDOM('https://archiveofourown.org/works/123456');
+    body.appendChild(h('div', { id: 'header', class: 'region' }, [h('h1', { class: 'heading' }, [h('a', {}, ['Archive of Our Own'])])]));
+    body.appendChild(h('div', { id: 'main', class: 'works-show region', role: 'main' }, [
+      h('ul', { class: 'work navigation actions', role: 'menu' }, [h('li', {}, [h('a', {}, ['Entire Work'])])]),
+      h('dl', { class: 'work meta group' }, [
+        h('dt', {}, ['Additional Tags:']), h('dd', {}, ['Slow Burn, Coffee Shop AU']),
+        h('dt', {}, ['Hits:']), h('dd', {}, ['9,420']),
+      ]),
+      h('div', { id: 'workskin' }, [
+        h('div', { class: 'preface group' }, [
+          h('h2', { class: 'title heading' }, ['Rain Over Baker Street']),
+          h('div', { class: 'summary module' }, [h('blockquote', { class: 'userstuff' }, [h('p', {}, ['A quiet evening turns into an unexpected case.'])])]),
+        ]),
+        h('div', { id: 'chapters' }, [
+          h('div', { class: 'chapter', id: 'chapter-1' }, [
+            h('div', { class: 'chapter preface group' }, [h('h3', { class: 'title' }, ['Chapter 1: The Fog'])]),
+            h('div', { class: 'userstuff module', role: 'article' }, [
+              h('h3', { class: 'landmark heading' }, ['Chapter Text'], { opacity: '0' }),
+              h('p', {}, ['The rain rattled steadily against the tall bay window while the kettle began to hum in the kitchen.']),
+            ]),
+          ]),
+          h('div', { class: 'chapter', id: 'chapter-2' }, [
+            h('div', { class: 'chapter preface group' }, [h('h3', { class: 'title' }, ['Chapter 2: The Telegram'])]),
+            h('div', { class: 'userstuff module', role: 'article' }, [
+              h('p', {}, ['By dawn a soaked courier climbed the stairs carrying a wax-sealed envelope from Scotland Yard.']),
+            ]),
+          ]),
+        ]),
+      ]),
+      h('div', { id: 'feedback', class: 'feedback' }, [
+        h('div', { id: 'kudos' }, [h('p', { class: 'kudos' }, ['alice, bob, and 412 guests left kudos on this work!'])]),
+        h('div', { id: 'comments_placeholder' }, [h('ol', { class: 'thread' }, [h('li', { class: 'comment group', role: 'article' }, [h('p', {}, ['OMG please update soon! ' + 'Loved this! '.repeat(70)])])])]),
+      ]),
+    ]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Rain Over Baker Street') && text.includes('Chapter 1: The Fog') && text.includes('rain rattled steadily') && text.includes('Chapter 2: The Telegram') && text.includes('wax-sealed envelope'), 'AO3: picks #workskin with preface + all chapters');
+    assert(!text.includes('Archive of Our Own') && !text.includes('Slow Burn') && !text.includes('9,420') && !text.includes('Chapter Text') && !text.includes('412 guests left kudos') && !text.includes('OMG please update soon'), 'AO3: excludes site-logo H1, tag wall, stats, kudos & large comments');
+  }
+
+  // 4b. Substack (inline subscribe widgets, paywall, post-ufi & recommendations)
+  {
+    const { h, body } = createMockDOM('https://newsletter.substack.com/p/distributed-systems');
+    body.appendChild(h('div', { class: 'topbar' }, [h('h1', { class: 'navbar-title' }, ['Systems Weekly'])]));
+    body.appendChild(h('article', { class: 'newsletter-post single-post' }, [
+      h('div', { class: 'post-header' }, [
+        h('h1', { class: 'post-title' }, ['Why Raft Replaced Paxos']),
+        h('h3', { class: 'subtitle' }, ['Understandability as a first-class engineering metric.']),
+        h('div', { class: 'post-ufi' }, [h('a', {}, ['142 Likes']), h('a', {}, ['28 Comments'])]),
+      ]),
+      h('div', { class: 'available-content' }, [
+        h('div', { class: 'body markup' }, [
+          h('p', {}, ['Consensus algorithms allow a cluster of machines to agree on a single replicated log despite network partitions.']),
+          h('div', { class: 'subscription-widget-wrap' }, [h('p', {}, ['Thanks for reading Systems Weekly! Subscribe for free.'])]),
+          h('div', { class: 'captioned-button-wrap' }, [h('p', {}, ['Enjoying this deep dive? Upgrade to paid'])]),
+          h('p', {}, ['Raft decomposes consensus into leader election, log replication, and safety invariants.']),
+        ]),
+        h('div', { class: 'paywall' }, [h('h4', {}, ['This post is for paid subscribers'])]),
+      ]),
+      h('div', { class: 'post-recommendations' }, [h('h4', {}, ['Ready for more?']), h('a', {}, ['Another Unrelated Essay'])]),
+    ]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('Why Raft Replaced Paxos') && text.includes('Consensus algorithms allow a cluster') && text.includes('Raft decomposes consensus'), 'Substack: extracts title, subtitle & essay body');
+    assert(!text.includes('Systems Weekly') && !text.includes('142 Likes') && !text.includes('Subscribe for free') && !text.includes('Upgrade to paid') && !text.includes('paid subscribers') && !text.includes('Ready for more'), 'Substack: strips topbar, UFI, inline subscribe widgets, paywall & recommendations');
+  }
+
+  // 4c. Medium (.speechify-ignore chrome, paywall, recommendations)
+  {
+    const { h, body } = createMockDOM('https://medium.com/@dev/webassembly-2026');
+    body.appendChild(h('div', { id: 'root' }, [
+      h('article', {}, [
+        h('div', { class: 'speechify-ignore' }, [h('div', {}, ['Member-only story']), h('span', {}, ['6 min read']), h('span', {}, ['1.2K'])]),
+        h('section', {}, [
+          h('h1', { class: 'pw-post-title' }, ['WebAssembly Beyond the Browser']),
+          h('h2', { class: 'pw-subtitle-paragraph' }, ['Portable sandboxes from edge workers to local AI runtimes.']),
+          h('p', { class: 'pw-post-body-paragraph', 'data-selectable-paragraph': '' }, ['WebAssembly delivers near-native throughput with deterministic memory isolation across CPU architectures.']),
+        ]),
+        h('div', { id: 'paywall-background-color', class: 'paywall' }, [h('p', {}, ['Become a member to read this story.'])]),
+        h('div', { class: 'speechify-ignore' }, [h('p', {}, ['12K Followers · Principal Engineer'])]),
+      ]),
+      h('section', { class: 'recommendations' }, [h('div', { 'data-testid': 'post-preview' }, [h('h3', {}, ['Recommended from Medium'])])]),
+    ]));
+
+    const { text } = domMod.extractReadablePageText();
+    assert(text.includes('WebAssembly Beyond the Browser') && text.includes('near-native throughput'), 'Medium: extracts title, subtitle & story prose');
+    assert(!text.includes('Member-only story') && !text.includes('6 min read') && !text.includes('Become a member') && !text.includes('12K Followers') && !text.includes('Recommended from Medium'), 'Medium: strips .speechify-ignore chrome, paywall & recommendations');
+  }
+
+  // --- Family 5: Browser PDF (PDF.js .textLayer) ---
+
+  // 5a. PDF.js multi-page viewer (adjacent span spacing, soft <br> line wrap, de-hyphenation, exclude toolbar/sidebar/annotations)
+  {
+    const { h, body } = createMockDOM('https://mozilla.github.io/pdf.js/web/viewer.html?file=paper.pdf');
+    body.appendChild(h('div', { id: 'outerContainer' }, [
+      h('div', { id: 'sidebarContainer' }, [h('div', { id: 'outlineView' }, [h('a', {}, ['1. Introduction']), h('a', {}, ['2. Methodology'])])]),
+      h('div', { id: 'mainContainer' }, [
+        h('div', { class: 'toolbar' }, [
+          h('div', { id: 'toolbarContainer' }, [
+            h('span', { id: 'numPages', class: 'toolbarLabel' }, ['of 12']),
+            h('span', { class: 'toolbarLabel' }, ['Presentation Mode']),
+          ]),
+        ]),
+        h('div', { id: 'findbar', class: 'findbar' }, [h('span', { id: 'findResultsCount' }, ['3 of 9 matches'])]),
+        h('div', { id: 'secondaryToolbar', class: 'secondaryToolbar' }, [h('div', { class: 'toolbarLabel' }, ['Document Properties'])]),
+        h('div', { id: 'viewerContainer' }, [
+          h('div', { id: 'viewer', class: 'pdfViewer' }, [
+            h('div', { class: 'page', 'data-page-number': '1' }, [
+              h('div', { class: 'canvasWrapper' }, [h('canvas', {}, [])]),
+              h('div', { class: 'textLayer' }, [
+                h('span', { class: 'markedContent' }, [
+                  h('span', { role: 'presentation' }, ['Attention']),
+                  h('span', { role: 'presentation' }, ['mechanisms']),
+                  h('span', { role: 'presentation' }, ['allow neural net-']),
+                  h('br', { role: 'presentation' }),
+                  h('span', { role: 'presentation' }, ['works to weigh distant tokens dynamically across long sequences.']),
+                ]),
+                h('div', { class: 'endOfContent' }, []),
+              ], { opacity: '0.2' }),
+              h('div', { class: 'annotationLayer' }, [h('section', { class: 'popupAnnotation' }, [h('p', {}, ['Reviewer comment popup'])])]),
+            ]),
+            h('div', { class: 'page', 'data-page-number': '2' }, [
+              h('div', { class: 'textLayer' }, [
+                h('span', { role: 'presentation' }, ['Page two demonstrates multi-page extraction without slicing off later pages.']),
+              ], { opacity: '0.2' }),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]));
+
+    const { text, root } = domMod.extractReadablePageText();
+    assertEq(root.id, 'viewer', 'PDF.js: selects #viewer root across all pages');
+    assert(text.includes('Attention mechanisms allow neural networks to weigh distant tokens dynamically across long sequences.'), 'PDF.js: joins adjacent spans with spaces, unwraps soft <br> and de-hyphenates line-end words');
+    assert(text.includes('Page two demonstrates multi-page extraction'), 'PDF.js: preserves multi-page content');
+    assert(!text.includes('1. Introduction') && !text.includes('of 12') && !text.includes('Presentation Mode') && !text.includes('3 of 9 matches') && !text.includes('Document Properties') && !text.includes('Reviewer comment popup'), 'PDF.js: excludes sidebar, toolbars, findbar & annotation popups');
+  }
+
   print('  PASS: DOM extraction & highlighting tests verified');
 }
 
