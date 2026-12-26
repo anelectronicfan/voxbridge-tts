@@ -13,13 +13,13 @@
     },
     {
       "id": "US-02",
-      "title": "Reliable AI playback without unnecessary fallback triggers",
-      "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back to Browser Voice unnecessarily.",
-      "source": "Provided (chat progress report)",
+      "title": "Reliable AI playback without unnecessary fallback or overlap crashes",
+      "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back to Browser Voice unnecessarily or crashing when chunks prefetch.",
+      "source": "Provided (chat progress report + coding fix)",
       "status": "verified",
-      "statusLabel": "Verified (~10 runs)",
-      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js"],
-      "acceptance": "Fallback did not trigger unnecessarily across ~10 whole-page test runs."
+      "statusLabel": "Verified (~10 runs + 74 tests)",
+      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "scripts/test.py"],
+      "acceptance": "Fallback did not trigger unnecessarily across ~10 whole-page runs, and Kokoro ONNX inference is now serialized with deferred prefetch and covered by scripts/test.py."
     },
     {
       "id": "US-03",

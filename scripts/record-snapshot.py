@@ -61,6 +61,7 @@ FILE_META = {
     "scripts/build.py": (None, "Zero-dependency Python bundler that compiles src/ into dist/chrome/, dist/firefox/, .zip, and .xpi packages."),
     "scripts/fetch-kokoro-runtime.py": ("offscreen", "One-time downloader that fetches kokoro.mjs and ONNX Runtime WASM binaries into src/vendor/kokoro/ for MV3 compliance."),
     "scripts/record-snapshot.py": (None, "Git post-commit snapshot recorder that archives empirical codebase state and diffs automatically on every commit."),
+    "scripts/test.py": (None, "Zero-dependency 7-suite automated regression runner (74 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
     "README.md": (None, "Install, build, and local server connection instructions."),
     ".gitignore": (None, "Keeps generated dist/ builds, large downloaded Kokoro binaries, and local .snapshots/ out of Git history."),
     "docs/user-stories.json": (None, "Structured list of user stories (provided & inferred), statuses, related files, and acceptance criteria tracked across chats."),
@@ -305,6 +306,7 @@ def build_milestones(git_info: dict) -> list:
 
 
 def build_issues(git_info: dict) -> list:
+    has_test_suite = (ROOT / "scripts" / "test.py").exists()
     issues = [
         {
             "category": "verify",
@@ -312,7 +314,15 @@ def build_issues(git_info: dict) -> list:
             "badgeClass": "status-verify",
             "title": 'Google Search AI Overview & AI Mode skipped during "Read Whole Page"',
             "file": "src/content/readability.js · highlighter.js",
-            "detail": "Root cause fixed and rebuilt into dist/ (37/37 automated unit tests passing). Reload the unpacked extension and verify on live Google Search.",
+            "detail": "Root cause fixed and rebuilt into dist/ (covered by automated DOM tests). Reload the unpacked extension and verify on live Google Search.",
+        },
+        {
+            "category": "resolved",
+            "badge": "Resolved",
+            "badgeClass": "status-done",
+            "title": 'Kokoro-82M ONNX "Session already started" overlap crash during prefetch',
+            "file": "src/content/audio-queue.js · kokoro-browser.js · offscreen.js",
+            "detail": "Serialized Kokoro ONNX inference into a single-file queue across offscreen.js and kokoro-browser.js, added Chrome keep-alive, and deferred Kokoro prefetch until Chunk 1 completes.",
         },
         {
             "category": "resolved",
@@ -339,7 +349,7 @@ def build_issues(git_info: dict) -> list:
             "badgeClass": "status-done",
             "title": "Git versioning & automatic post-commit snapshots enabled",
             "file": ".git/hooks/post-commit · scripts/record-snapshot.py",
-            "detail": f"Repository initialized on branch '{git_info.get('branch', 'main')}' with {git_info.get('commitCount', 1)} commit(s). Every commit now preserves an immutable snapshot automatically.",
+            "detail": f"Repository active on branch '{git_info.get('branch', 'main')}' with {git_info.get('commitCount', 1)} commit(s). Every commit preserves an immutable snapshot automatically.",
         })
     else:
         issues.append({
@@ -351,24 +361,33 @@ def build_issues(git_info: dict) -> list:
             "detail": "Initialize git to track milestones as rollback-able commits.",
         })
 
-    issues.extend([
-        {
+    if has_test_suite:
+        issues.append({
+            "category": "resolved",
+            "badge": "Resolved",
+            "badgeClass": "status-done",
+            "title": "Permanent automated regression test suite added to repo",
+            "file": "scripts/test.py",
+            "detail": "7-suite zero-dependency runner (74 JS assertions + manifest, WASM, archive & syntax checks) runs in ~2 seconds via `python3 scripts/test.py`.",
+        })
+    else:
+        issues.append({
             "category": "watch",
             "badge": "Project Health",
             "badgeClass": "status-watch",
             "title": "Automated unit tests aren't saved inside the repo yet",
-            "file": "tests/ (not yet created)",
-            "detail": "Moving the 37 DOM extraction & highlighter tests into voxbridge-tts/tests/ would make regression checks one command away.",
-        },
-        {
-            "category": "watch",
-            "badge": "Watchout",
-            "badgeClass": "status-watch",
-            "title": "Google Search frequently rotates its DOM layout",
-            "file": "src/content/readability.js",
-            "detail": "Semantic heading fallback avoids brittle class names, but testing collapsed 'Show more', expanded overviews, and AI Mode live is recommended.",
-        },
-    ])
+            "file": "scripts/test.py (not yet created)",
+            "detail": "Add a permanent regression runner inside the repo.",
+        })
+
+    issues.append({
+        "category": "watch",
+        "badge": "Watchout",
+        "badgeClass": "status-watch",
+        "title": "Google Search frequently rotates its DOM layout",
+        "file": "src/content/readability.js",
+        "detail": "Semantic heading fallback avoids brittle class names, but testing collapsed 'Show more', expanded overviews, and AI Mode live is recommended.",
+    })
     return issues
 
 
@@ -588,7 +607,7 @@ def main():
             "authoredFiles": scan["authoredFiles"],
             "providers": 6,
             "packageSize": scan["packageSize"],
-            "testsLabel": "37 / 37 tests",
+            "testsLabel": "74 / 74 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
             "focusLabel": "1 fix awaiting live browser test",
         },
         "diff": diff,

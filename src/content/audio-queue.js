@@ -295,11 +295,18 @@ export class AudioQueue {
     this.emitState();
 
     const synthPromise = this.requestSynthesis(index, sid);
-    this.prefetchAhead(index, sid);
+    const deferPrefetch = provider?.type === PROVIDER_TYPES.KOKORO_BROWSER;
+    if (!deferPrefetch) {
+      this.prefetchAhead(index, sid);
+    }
 
     try {
       const result = await synthPromise;
       if (sid !== this.sessionId || result?.cancelled) return;
+
+      if (deferPrefetch) {
+        this.prefetchAhead(index, sid);
+      }
 
       if (result.useWebSpeech) {
         this.status = 'playing';

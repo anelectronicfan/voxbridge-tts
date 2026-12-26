@@ -5,6 +5,15 @@ import { encodeFloat32ToWavBlob, resolveKokoroDeviceAndDtype } from '../provider
 let tts = null;
 let loadedKey = '';
 let loadingPromise = null;
+// ONNX Runtime Web throws "Session already started" if two generate() calls overlap
+// on the same InferenceSession (e.g. Chunk 0 + prefetched Chunk 1). Serialize all calls.
+let inferenceQueue = Promise.resolve();
+
+function enqueueInference(task) {
+  const next = inferenceQueue.then(task, task);
+  inferenceQueue = next.catch(() => {});
+  return next;
+}
 
 async function ensureModel({ modelId, dtype, device }) {
   const resolved = resolveKokoroDeviceAndDtype(device || 'auto', dtype || 'q8');
@@ -71,43 +80,45 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.target !== 'offscreen') return false;
 
   if (message.type === MSG.KOKORO_SYNTHESIZE) {
-    (async () => {
-      try {
-        const { text, voice, speed, modelId, dtype, device } = message.payload;
-        const instance = await ensureModel({
-          modelId: modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
-          dtype: dtype || 'q8',
-          device: device || 'auto',
-        });
+    enqueueInference(async () => {
+      const { text, voice, speed, modelId, dtype, device } = message.payload;
+      const instance = await ensureModel({
+        modelId: modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
+        dtype: dtype || 'q8',
+        device: device || 'auto',
+      });
 
-        const audio = await instance.generate(text, {
-          voice: voice || 'af_heart',
-          speed: Number(speed) || 1.0,
-        });
+      const audio = await instance.generate(text, {
+        voice: voice || 'af_heart',
+        speed: Number(speed) || 1.0,
+      });
 
-        const blob =
-          audio?.audio && audio.audio.length > 0
-            ? encodeFloat32ToWavBlob(audio.audio, audio.sampling_rate || 24000)
-            : audio.toBlob();
+      const blob =
+        audio?.audio && audio.audio.length > 0
+          ? encodeFloat32ToWavBlob(audio.audio, audio.sampling_rate || 24000)
+          : audio.toBlob();
 
-        const buffer = await blob.arrayBuffer();
-        sendResponse({
-          ok: true,
-          audioBase64: arrayBufferToBase64(buffer),
-          mimeType: 'audio/wav',
-        });
-      } catch (err) {
-        sendResponse({ ok: false, error: err?.message || String(err) });
-      }
-    })();
+      const buffer = await blob.arrayBuffer();
+      return {
+        ok: true,
+        audioBase64: arrayBufferToBase64(buffer),
+        mimeType: 'audio/wav',
+      };
+    })
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
     return true;
   }
 
   if (message.type === MSG.KOKORO_UNLOAD) {
-    tts = null;
-    loadedKey = '';
-    sendResponse({ ok: true });
-    return false;
+    enqueueInference(async () => {
+      tts = null;
+      loadedKey = '';
+      return { ok: true };
+    })
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: true }));
+    return true;
   }
 
   return false;

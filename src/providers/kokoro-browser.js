@@ -6,6 +6,15 @@ const OFFSCREEN_PATH = 'offscreen/offscreen.html';
 let directTts = null;
 let directConfigKey = '';
 let directLoadingPromise = null;
+// Serialize all Kokoro-82M ONNX inference calls so concurrent prefetches never
+// collide with "Session already started" in either Firefox or Chromium offscreen mode.
+let kokoroInferenceQueue = Promise.resolve();
+
+export function enqueueKokoroInference(task) {
+  const next = kokoroInferenceQueue.then(task, task);
+  kokoroInferenceQueue = next.catch(() => {});
+  return next;
+}
 
 /**
  * Keeps Firefox MV3 event pages alive while downloading/compiling or running
@@ -241,24 +250,28 @@ export async function synthesizeKokoroBrowser(provider, preset, text, onProgress
   }
 
   if (hasOffscreenApi) {
-    await ensureOffscreenDocument();
-    const res = await sendRuntimeMessage({
-      type: MSG.KOKORO_SYNTHESIZE,
-      target: 'offscreen',
-      payload: {
-        text,
-        voice: preset.voice || 'af_heart',
-        speed: Number(preset.speed) || 1.0,
-        modelId: preset.model || provider.modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
-        dtype: provider.dtype || 'q8',
-        device: provider.device || 'auto',
-      },
-    });
-    if (!res || !res.ok) {
-      throw new Error(res?.error || 'Offscreen Kokoro synthesis failed.');
-    }
-    return { audioBase64: res.audioBase64, mimeType: res.mimeType || 'audio/wav' };
+    return enqueueKokoroInference(() =>
+      withBackgroundKeepAlive(async () => {
+        await ensureOffscreenDocument();
+        const res = await sendRuntimeMessage({
+          type: MSG.KOKORO_SYNTHESIZE,
+          target: 'offscreen',
+          payload: {
+            text,
+            voice: preset.voice || 'af_heart',
+            speed: Number(preset.speed) || 1.0,
+            modelId: preset.model || provider.modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
+            dtype: provider.dtype || 'q8',
+            device: provider.device || 'auto',
+          },
+        });
+        if (!res || !res.ok) {
+          throw new Error(res?.error || 'Offscreen Kokoro synthesis failed.');
+        }
+        return { audioBase64: res.audioBase64, mimeType: res.mimeType || 'audio/wav' };
+      })
+    );
   }
 
-  return synthesizeDirectInContext(provider, preset, text, onProgress);
+  return enqueueKokoroInference(() => synthesizeDirectInContext(provider, preset, text, onProgress));
 }
