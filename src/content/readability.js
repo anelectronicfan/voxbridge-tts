@@ -132,6 +132,19 @@ const ICON_FONT_PATTERN =
 const RAW_MARKDOWN_NOISE_PATTERN =
   /(?:\|\s*---+\s*\||\|\s*\|\s*[^|]+\s*\|\s*\||^#{2,6}\s+.*\|)/;
 
+const INLINE_ENTITY_TAGS = new Set([
+  'SPAN', 'A', 'B', 'STRONG', 'EM', 'I', 'MARK', 'U', 'ABBR', 'CITE',
+]);
+
+const UI_BUTTON_LABEL_PATTERN =
+  /^(?:show\s+(?:more|less|all)|see\s+(?:more|less|all)|read\s+more|view\s+(?:more|all|related\s+links?)|listen|copy(?:\s+link)?|share|more(?:\s+options)?|close|dismiss|cancel|submit|(?:send\s+)?feedback|thumbs?\s*(?:up|down)|helpful|not\s+helpful|like|dislike|reply|link|menu|options|settings|learn\s+more|export|save|skip|collapse|expand|sign\s+in|log\s+in|subscribe|follow)$/i;
+
+const UI_BUTTON_ARIA_PATTERN =
+  /\b(?:view\s+related\s+links?|citation|more\s+options|open\s+menu|close|dismiss|feedback|thumbs?\s*(?:up|down)|copy|share|listen|show\s+(?:more|less|all)|collapse|expand)\b/i;
+
+const WIKI_END_MATTER_HEADINGS =
+  /^(?:see\s+also|notes|references|notes\s+and\s+references|citations|bibliography|further\s+reading|external\s+links|works\s+cited|footnotes)$/i;
+
 function getElementClassString(el) {
   if (!el || el.nodeType !== 1) return '';
   if (typeof el.className === 'string') return el.className;
@@ -274,19 +287,107 @@ function isContentFormWrapper(el) {
   return false;
 }
 
-function isEmbeddedYoutubeCard(el) {
+export function isExcludedRoleButton(el) {
+  if (!el || el.nodeType !== 1) return true;
+  const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+  if (txt.length >= 220) return false;
+  // Empty or icon/symbol-only buttons (no letters or digits)
+  if (!txt || !/[A-Za-z0-9\u00C0-\u024F\u0370-\u052F\u0590-\u06FF\u3040-\u9FFF\uAC00-\uD7AF]/.test(txt)) {
+    return true;
+  }
+  // Block/container UI buttons (e.g., <div role="button">Show more</div>)
+  if (!INLINE_ENTITY_TAGS.has(el.tagName)) return true;
+  // Inline UI controls, menu triggers, citation counters, or action chips
+  const hasPopup = (el.getAttribute('aria-haspopup') || '').toLowerCase();
+  if (hasPopup === 'menu' || hasPopup === 'listbox' || hasPopup === 'true') return true;
+  if (UI_BUTTON_LABEL_PATTERN.test(txt)) return true;
+  if (/^(?:\[\d+\]|\+?\d+)$/.test(txt)) return true;
+  const ariaLabel = (el.getAttribute('aria-label') || '').trim();
+  if (ariaLabel && UI_BUTTON_ARIA_PATTERN.test(ariaLabel)) return true;
+  return false;
+}
+
+function getSpacedText(node, limit = 360) {
+  const parts = [];
+  let len = 0;
+  const walk = (n) => {
+    if (!n || len > limit) return;
+    if (n.nodeType === 3) {
+      const t = (n.nodeValue || '').replace(/\s+/g, ' ').trim();
+      if (t) {
+        parts.push(t);
+        len += t.length + 1;
+      }
+      return;
+    }
+    if (n.nodeType === 1) {
+      for (const c of getComposedChildren(n)) {
+        walk(c);
+        if (len > limit) return;
+      }
+    }
+  };
+  walk(node);
+  return parts.join(' ').trim();
+}
+
+function isEmbeddedYoutubeCard(el, root = null) {
   if (!el || el.nodeType !== 1) return false;
-  const surl = el.getAttribute('data-surl') || el.getAttribute('data-curl') || '';
+  if (
+    el === root ||
+    isGoogleAiMarker(el) ||
+    el.id === 'rcnt' ||
+    el.id === 'center_col' ||
+    el.id === 'main' ||
+    el.id === 'search' ||
+    el.id === 'rso'
+  ) {
+    return false;
+  }
+
+  const surl = el.getAttribute('data-surl') || el.getAttribute('data-curl') || el.getAttribute('data-lpage') || '';
   if (/youtube\.com|youtu\.be/i.test(surl)) return true;
+
+  const txt = getSpacedText(el, 340);
+  if (!txt || txt.length > 320) return false;
+
+  const hasViews = /\b[\d.,]+\s*[KMB]?\s+views\b/i.test(txt);
+  const hasAgo = /\b\d+\s+(?:sec(?:ond)?|min(?:ute)?|hour|day|week|month|year)s?\s+ago\b/i.test(txt);
+  const hasViewsAgo = hasViews && hasAgo;
+  const hasYoutubeLabel = /\bYouTube\b/i.test(txt);
+
   if (el.tagName === 'A') {
     const href = el.getAttribute('href') || '';
-    if (/youtube\.com\/(watch|shorts)|youtu\.be\//i.test(href)) {
-      const txt = (el.textContent || '').trim();
-      if (/\b[\d.,]+[KMB]?\s+views\b/i.test(txt) || /\bYouTube\b/i.test(txt)) {
+    if (/youtube\.com\/(?:watch|shorts)|youtu\.be\//i.test(href)) {
+      if (hasViews || hasYoutubeLabel || hasAgo) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Standalone compact video metadata lines (fallback if card wasn't wrapped in one small div)
+  if (txt.length <= 90) {
+    if (/^[\d.,]+\s*[KMB]?\s+views\s*[·•|\-]\s*.*?\bago$/i.test(txt)) return true;
+    if (/^YouTube\s*[·•|\-]\s*[^.?!]{1,70}$/i.test(txt)) return true;
+  }
+
+  // Compact video card container inside Google AI Overview / SERP (even without <video-voyager>)
+  if (el.tagName !== 'P' && !hasClass(el, 'Y3BBE')) {
+    if (hasViewsAgo && hasYoutubeLabel) {
+      return true;
+    }
+    if (typeof el.querySelectorAll === 'function') {
+      const links = el.querySelectorAll('a');
+      const hasYoutubeWatchLink = links.some((a) =>
+        /youtube\.com\/(?:watch|shorts)|youtu\.be\//i.test(a.getAttribute('href') || '')
+      );
+      if (hasYoutubeWatchLink && (hasViews || hasYoutubeLabel || hasAgo)) {
         return true;
       }
     }
   }
+
   return false;
 }
 
@@ -320,7 +421,7 @@ function isElementExcluded(el, { isGoogleSearch = false, root = null } = {}) {
     return true;
   }
 
-  if (isGoogleSearch && isEmbeddedYoutubeCard(el)) {
+  if (isGoogleSearch && isEmbeddedYoutubeCard(el, root)) {
     return true;
   }
 
@@ -330,7 +431,7 @@ function isElementExcluded(el, { isGoogleSearch = false, root = null } = {}) {
       if (!isGoogleAiMarker(el) && el !== root) return true;
     } else if (EXCLUDED_ROLES.has(role)) {
       return true;
-    } else if (role === 'button' && (el.textContent || '').trim().length < 220) {
+    } else if (role === 'button' && isExcludedRoleButton(el)) {
       return true;
     }
   }
@@ -346,6 +447,17 @@ function isElementExcluded(el, { isGoogleSearch = false, root = null } = {}) {
       if (el.tagName === 'DL' && tokens.includes('work') && tokens.includes('meta')) return true;
       if (tokens.includes('dd') && tokens.includes('Ad')) return true;
       if (tokens.includes('reply') && !tokens.includes('post') && (el.textContent || '').trim().length < 24) return true;
+      if (tokens.includes('summary')) {
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        const isChanContext =
+          root && (root.id === 'delform' || hasClass(root, 'board') || hasClass(root, 'thread'));
+        if (
+          /\b(?:replies?|posts?|images?)\b[\s\S]*\bomitted\b/i.test(txt) ||
+          (isChanContext && txt.length < 180)
+        ) {
+          return true;
+        }
+      }
     }
   }
 
@@ -779,15 +891,16 @@ export function findMainContentRoot(styleCache = new WeakMap()) {
     if (chosen) return chosen;
   }
 
-  // 6. 4chan (form#delform > .thread / .board)
+  // 6. 4chan (form#delform > .board / .thread)
   const delform = document.getElementById('delform');
   if (delform) {
-    const chanRoot = pickFirstValidRoot(
-      [delform.querySelector('.thread'), delform.querySelector('.board')],
-      styleCache,
-      false,
-      40
-    );
+    const threads = delform.querySelectorAll('.thread');
+    const board = delform.querySelector('.board');
+    const candidates =
+      threads.length > 1
+        ? [board, delform]
+        : [threads[0], board, delform];
+    const chanRoot = pickFirstValidRoot(candidates, styleCache, false, 40);
     if (chanRoot) return chanRoot;
   }
 
@@ -878,10 +991,29 @@ function extractCleanElementText(el, styleCache, isGoogleSearch) {
   return parts.join('').replace(/\s+/g, ' ').trim();
 }
 
+function isWikipediaEndMatterHeading(el, styleCache, isGoogleSearch) {
+  if (!el || el.nodeType !== 1) return false;
+  let headingEl = null;
+  if (el.tagName === 'H2') {
+    headingEl = el;
+  } else if (
+    hasClass(el, 'mw-heading2') ||
+    (hasClass(el, 'mw-heading') && typeof el.querySelector === 'function' && el.querySelector('h2'))
+  ) {
+    headingEl = el.querySelector('h2') || el;
+  }
+  if (!headingEl) return false;
+  const headingText = extractCleanElementText(headingEl, styleCache, isGoogleSearch);
+  return Boolean(headingText && WIKI_END_MATTER_HEADINGS.test(headingText));
+}
+
 export function extractReadablePageText() {
   const styleCache = new WeakMap();
   const isGoogleSearch = isGoogleSearchPage();
   const root = findMainContentRoot(styleCache);
+  const isMediaWikiRoot =
+    hasClass(root, 'mw-parser-output') ||
+    Boolean(typeof root?.querySelector === 'function' && root.querySelector('.mw-parser-output'));
   const blocks = [];
 
   const rootHasExtractedH1 = Boolean(
@@ -921,6 +1053,7 @@ export function extractReadablePageText() {
 
   let inlineParts = [];
   let pendingSpace = false;
+  let stopWalking = false;
 
   const flushInline = () => {
     if (inlineParts.length === 0) {
@@ -938,7 +1071,7 @@ export function extractReadablePageText() {
   };
 
   const walk = (node, inTextLayer = false) => {
-    if (!node) return;
+    if (!node || stopWalking) return;
 
     if (node.nodeType === 3) {
       const raw = node.nodeValue || '';
@@ -961,6 +1094,12 @@ export function extractReadablePageText() {
     }
 
     if (node.nodeType !== 1) return;
+
+    if (isMediaWikiRoot && node !== root && isWikipediaEndMatterHeading(node, styleCache, isGoogleSearch)) {
+      flushInline();
+      stopWalking = true;
+      return;
+    }
 
     if (isElementExcluded(node, { isGoogleSearch, root })) {
       if (inlineParts.length > 0) pendingSpace = true;
@@ -1011,8 +1150,10 @@ export function extractReadablePageText() {
     if (isBlock) flushInline();
 
     for (const child of getComposedChildren(node)) {
+      if (stopWalking) break;
       const prevPartsLen = inlineParts.length;
       walk(child, nextInTextLayer);
+      if (stopWalking) break;
       // PDF.js places adjacent textLayer <span> tokens via CSS coordinates without whitespace text nodes
       if (
         nextInTextLayer &&

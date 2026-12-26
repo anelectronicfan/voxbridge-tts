@@ -58,10 +58,24 @@ export const MSG = {
   OPEN_OPTIONS: 'VOXBRIDGE_OPEN_OPTIONS',
   GET_TAB_STATE: 'VOXBRIDGE_GET_TAB_STATE',
   KOKORO_SYNTHESIZE: 'VOXBRIDGE_KOKORO_SYNTHESIZE',
+  KOKORO_CANCEL: 'VOXBRIDGE_KOKORO_CANCEL',
   KOKORO_STATUS: 'VOXBRIDGE_KOKORO_STATUS',
   KOKORO_PROGRESS: 'VOXBRIDGE_KOKORO_PROGRESS',
   KOKORO_UNLOAD: 'VOXBRIDGE_KOKORO_UNLOAD',
 };
+
+// Cap Kokoro-82M's internal neural duration speed so short opening phonemes never
+// round to 0 frames (onset syllable clipping at 1.5x-2x). Higher/lower requested
+// speeds are applied cleanly via pitch-preserved HTMLAudio/WebAudio playbackRate.
+export const KOKORO_MIN_GEN_SPEED = 0.85;
+export const KOKORO_MAX_GEN_SPEED = 1.25;
+export const KOKORO_LEADING_SILENCE_MS = 40;
+
+export function clampKokoroSpeed(requestedSpeed = 1.0) {
+  const numeric = Number(requestedSpeed);
+  if (!Number.isFinite(numeric) || numeric <= 0) return 1.0;
+  return Math.min(KOKORO_MAX_GEN_SPEED, Math.max(KOKORO_MIN_GEN_SPEED, numeric));
+}
 
 export const KOKORO_VOICES = [
   { id: 'af_heart', name: 'Heart (US Female — Warm)' },

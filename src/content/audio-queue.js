@@ -5,8 +5,9 @@ import {
   PROVIDER_TYPES,
   CHUNKING_MODES,
   CHUNKING_DEFAULT_CHARS,
+  clampKokoroSpeed,
 } from '../shared/constants.js';
-import { splitIntoChunks } from '../shared/text-processing.js';
+import { splitIntoChunks, formatTextForSpeech } from '../shared/text-processing.js';
 
 function base64ToUint8Array(base64) {
   const binary = atob(base64);
@@ -35,12 +36,17 @@ export class AudioQueue {
     this.currentIndex = 0;
     this.status = 'idle'; // 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error' | 'handoff'
     this.sessionId = 0;
+    this.clientId = `vb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
     this.config = null;
     this.presetId = null;
     this.speed = 1.0;
     this.chunkingModeOverride = null; // Live per-session override from floating player
     this.prefetchCache = new Map();
+    this.skipDebounceTimer = null;
+    this.skipDebounceMs = 150;
+    this.currentAudioGeneratedSpeed = 1.0;
+    this.currentPlaybackRate = 1.0;
 
     // Active playback handles
     this.audioEl = null;
@@ -49,8 +55,26 @@ export class AudioQueue {
     this.webAudioSource = null;
     this.webAudioBuffer = null;
     this.webAudioStartedAt = 0;
+    this.webAudioStartOffset = 0;
+    this.webAudioRateAtStart = 1.0;
     this.webAudioPausedOffset = 0;
     this.webSpeechUtterance = null;
+  }
+
+  clearSkipDebounce() {
+    if (this.skipDebounceTimer !== null) {
+      clearTimeout(this.skipDebounceTimer);
+      this.skipDebounceTimer = null;
+    }
+  }
+
+  notifyKokoroCancel(token) {
+    const { provider } = this.getActivePresetAndProvider();
+    if (provider?.type !== PROVIDER_TYPES.KOKORO_BROWSER) return;
+    sendRuntimeMessage({
+      type: MSG.KOKORO_CANCEL,
+      payload: { clientId: this.clientId, token },
+    }).catch(() => {});
   }
 
   getActivePresetAndProvider() {
@@ -171,7 +195,10 @@ export class AudioQueue {
       try {
         const res = await sendRuntimeMessage({
           type: MSG.VOICEBOX_HANDOFF,
-          payload: { presetId: this.presetId, text: this.rawText },
+          payload: {
+            presetId: this.presetId,
+            text: formatTextForSpeech(this.rawText) || this.rawText,
+          },
         });
         if (sid !== this.sessionId) return;
         if (!res?.ok) throw new Error(res?.error || 'Voicebox desktop hand-off failed.');
@@ -223,20 +250,33 @@ export class AudioQueue {
   }
 
   requestSynthesis(index, sid) {
-    if (this.prefetchCache.has(index)) {
-      return this.prefetchCache.get(index);
+    const existing = this.prefetchCache.get(index);
+    if (existing && !existing.cancelled && (existing.sid === sid || existing.ready)) {
+      return existing.promise;
     }
 
-    const text = this.sentences[index];
+    const rawText = this.sentences[index];
+    const spokenText = formatTextForSpeech(rawText) || rawText;
+    const requestSpeed = Number(this.speed) || 1.0;
+    const { provider } = this.getActivePresetAndProvider();
+    const expectedGenSpeed =
+      provider?.type === PROVIDER_TYPES.KOKORO_BROWSER
+        ? clampKokoroSpeed(requestSpeed)
+        : requestSpeed;
+
     const sendOnce = () =>
       sendRuntimeMessage({
         type: MSG.SYNTHESIZE,
         payload: {
           presetId: this.presetId,
-          text,
-          speed: this.speed,
+          text: spokenText,
+          speed: requestSpeed,
+          clientId: this.clientId,
+          token: sid,
         },
       });
+
+    const entry = { sid, ready: false, cancelled: false, promise: null };
 
     const promise = sendOnce()
       .catch(async (err) => {
@@ -247,17 +287,38 @@ export class AudioQueue {
         throw err;
       })
       .then((res) => {
-        if (sid !== this.sessionId) {
+        if (res?.cancelled) {
+          entry.cancelled = true;
+          if (this.prefetchCache.get(index) === entry) {
+            this.prefetchCache.delete(index);
+          }
           return { cancelled: true };
         }
         if (!res || !res.ok) {
+          if (this.prefetchCache.get(index) === entry) {
+            this.prefetchCache.delete(index);
+          }
           throw new Error(res?.error || 'TTS synthesis failed');
         }
-        return res;
+        entry.ready = true;
+        const normalizedRes = {
+          ...res,
+          generatedSpeed: Number(res.generatedSpeed) || expectedGenSpeed,
+        };
+        if (sid !== this.sessionId) {
+          return { cancelled: true };
+        }
+        return normalizedRes;
+      }, (err) => {
+        if (this.prefetchCache.get(index) === entry) {
+          this.prefetchCache.delete(index);
+        }
+        throw err;
       });
 
+    entry.promise = promise;
     promise.catch(() => {});
-    this.prefetchCache.set(index, promise);
+    this.prefetchCache.set(index, entry);
 
     for (const key of this.prefetchCache.keys()) {
       if (key < this.currentIndex - 1) {
@@ -302,7 +363,7 @@ export class AudioQueue {
 
     try {
       const result = await synthPromise;
-      if (sid !== this.sessionId || result?.cancelled) return;
+      if (sid !== this.sessionId || this.status === 'paused' || result?.cancelled) return;
 
       if (deferPrefetch) {
         this.prefetchAhead(index, sid);
@@ -319,11 +380,16 @@ export class AudioQueue {
         throw new Error('TTS provider returned empty audio.');
       }
 
+      const generatedSpeed = Number(result.generatedSpeed) || 1.0;
+      this.currentAudioGeneratedSpeed = generatedSpeed;
+      const playbackRate = Math.min(2.5, Math.max(0.5, (Number(this.speed) || 1.0) / generatedSpeed));
+      this.currentPlaybackRate = playbackRate;
+
       this.status = 'playing';
       this.emitState();
 
-      await this.playAudioPayload(result.audioBase64, result.mimeType || 'audio/mpeg', sid);
-      if (sid !== this.sessionId) return;
+      await this.playAudioPayload(result.audioBase64, result.mimeType || 'audio/mpeg', sid, playbackRate);
+      if (sid !== this.sessionId || this.status !== 'playing') return;
 
       if (this.currentIndex + 1 < this.sentences.length) {
         await this.playIndex(this.currentIndex + 1, sid);
@@ -333,7 +399,7 @@ export class AudioQueue {
         this.emitState();
       }
     } catch (err) {
-      if (sid !== this.sessionId) return;
+      if (sid !== this.sessionId || this.status === 'paused') return;
       if (this.config?.settings?.autoFallbackToWebSpeech) {
         this.onNotice?.({
           type: 'warning',
@@ -350,24 +416,26 @@ export class AudioQueue {
     }
   }
 
-  async playAudioPayload(base64, mimeType, sid) {
+  async playAudioPayload(base64, mimeType, sid, playbackRate = 1.0) {
     const bytes = base64ToUint8Array(base64);
     try {
-      await this.playViaHtmlAudio(bytes, mimeType, sid);
+      await this.playViaHtmlAudio(bytes, mimeType, sid, playbackRate);
     } catch {
-      if (sid !== this.sessionId) return;
-      await this.playViaWebAudio(bytes.buffer.slice(0), sid);
+      if (sid !== this.sessionId || this.status !== 'playing') return;
+      await this.playViaWebAudio(bytes.buffer.slice(0), sid, playbackRate);
     }
   }
 
-  playViaHtmlAudio(bytes, mimeType, sid) {
+  playViaHtmlAudio(bytes, mimeType, sid, playbackRate = 1.0) {
     return new Promise((resolve, reject) => {
       const blob = new Blob([bytes], { type: mimeType });
       const url = URL.createObjectURL(blob);
       const audio = new Audio();
       audio.src = url;
       audio.preservesPitch = true;
-      audio.playbackRate = 1.0;
+      if ('mozPreservesPitch' in audio) audio.mozPreservesPitch = true;
+      if ('webkitPreservesPitch' in audio) audio.webkitPreservesPitch = true;
+      audio.playbackRate = Math.min(2.5, Math.max(0.5, Number(playbackRate) || 1.0));
 
       this.audioEl = audio;
       this.audioUrl = url;
@@ -397,22 +465,22 @@ export class AudioQueue {
     });
   }
 
-  async playViaWebAudio(arrayBuffer, sid) {
+  async playViaWebAudio(arrayBuffer, sid, playbackRate = 1.0) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) throw new Error('Web Audio API unavailable');
     if (!this.audioCtx) this.audioCtx = new AudioCtx();
     if (this.audioCtx.state === 'suspended') await this.audioCtx.resume();
 
     const decoded = await this.audioCtx.decodeAudioData(arrayBuffer);
-    if (sid !== this.sessionId) return;
+    if (sid !== this.sessionId || this.status !== 'playing') return;
 
     this.webAudioBuffer = decoded;
     this.webAudioPausedOffset = 0;
 
-    return this.startWebAudioFromOffset(0, sid);
+    return this.startWebAudioFromOffset(0, sid, playbackRate);
   }
 
-  startWebAudioFromOffset(offset, sid) {
+  startWebAudioFromOffset(offset, sid, playbackRate = this.currentPlaybackRate || 1.0) {
     return new Promise((resolve) => {
       if (!this.audioCtx || !this.webAudioBuffer || sid !== this.sessionId) {
         resolve();
@@ -420,10 +488,16 @@ export class AudioQueue {
       }
       const source = this.audioCtx.createBufferSource();
       source.buffer = this.webAudioBuffer;
+      const effectiveRate = Math.min(2.5, Math.max(0.5, Number(playbackRate) || 1.0));
+      if (source.playbackRate) {
+        source.playbackRate.value = effectiveRate;
+      }
       source.connect(this.audioCtx.destination);
 
       this.webAudioSource = source;
-      this.webAudioStartedAt = this.audioCtx.currentTime - offset;
+      this.webAudioStartedAt = this.audioCtx.currentTime;
+      this.webAudioStartOffset = offset;
+      this.webAudioRateAtStart = effectiveRate;
 
       source.onended = () => {
         if (this.webAudioSource === source) {
@@ -453,7 +527,8 @@ export class AudioQueue {
     if (!skipCancel && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
       window.speechSynthesis.cancel();
     }
-    const utter = new SpeechSynthesisUtterance(sentence);
+    const spokenSentence = formatTextForSpeech(sentence) || sentence;
+    const utter = new SpeechSynthesisUtterance(spokenSentence);
     utter.rate = Math.min(2.5, Math.max(0.5, Number(this.speed) || 1.0));
 
     const voices = window.speechSynthesis.getVoices() || [];
@@ -505,13 +580,24 @@ export class AudioQueue {
   }
 
   pause() {
-    if (this.status !== 'playing') return;
+    if (this.status !== 'playing' && this.status !== 'loading') return;
+    const wasLoading = this.status === 'loading';
+    this.clearSkipDebounce();
     this.status = 'paused';
 
-    if (this.audioEl) {
+    if (wasLoading) {
+      // Immediately cancel pending synthesis start so resolving audio never leaks playback
+      this.sessionId += 1;
+      this.notifyKokoroCancel(this.sessionId);
+      this.cleanupCurrentAudio();
+    } else if (this.audioEl) {
       this.audioEl.pause();
     } else if (this.webAudioSource && this.audioCtx) {
-      this.webAudioPausedOffset = Math.max(0, this.audioCtx.currentTime - this.webAudioStartedAt);
+      const elapsed = Math.max(0, this.audioCtx.currentTime - this.webAudioStartedAt);
+      this.webAudioPausedOffset = Math.max(
+        0,
+        this.webAudioStartOffset + elapsed * (this.webAudioRateAtStart || 1.0)
+      );
       const src = this.webAudioSource;
       this.webAudioSource = null;
       try {
@@ -527,6 +613,7 @@ export class AudioQueue {
   }
 
   resume() {
+    this.clearSkipDebounce();
     if (this.status === 'ended') {
       this.sessionId += 1;
       this.playIndex(0, this.sessionId);
@@ -539,7 +626,7 @@ export class AudioQueue {
       this.audioEl.play().catch(() => {});
     } else if (this.webAudioBuffer && this.audioCtx) {
       const sid = this.sessionId;
-      this.startWebAudioFromOffset(this.webAudioPausedOffset, sid).then(() => {
+      this.startWebAudioFromOffset(this.webAudioPausedOffset, sid, this.currentPlaybackRate).then(() => {
         if (sid === this.sessionId && this.status === 'playing') {
           this.playIndex(this.currentIndex + 1, sid);
         }
@@ -554,27 +641,52 @@ export class AudioQueue {
   }
 
   togglePlayPause() {
-    if (this.status === 'playing') this.pause();
+    if (this.status === 'playing' || this.status === 'loading') this.pause();
     else if (this.status === 'paused' || this.status === 'ended') this.resume();
   }
 
-  jumpTo(index) {
+  jumpTo(index, { debounce = false } = {}) {
     if (index < 0 || index >= this.sentences.length) return;
+    this.clearSkipDebounce();
     this.sessionId += 1;
-    this.playIndex(index, this.sessionId);
+    const sid = this.sessionId;
+    this.notifyKokoroCancel(sid);
+    this.cleanupCurrentAudio();
+    this.currentIndex = index;
+    const sentence = this.sentences[index];
+    this.onSentenceChange?.(index, sentence);
+
+    if (this.status === 'paused') {
+      // Jumping while paused updates index & highlight cleanly without synthesizing or playing
+      this.emitState();
+      return;
+    }
+
+    if (debounce && this.skipDebounceMs > 0) {
+      this.status = 'loading';
+      this.emitState();
+      this.skipDebounceTimer = setTimeout(() => {
+        this.skipDebounceTimer = null;
+        if (sid !== this.sessionId || this.status === 'paused' || this.status === 'idle') return;
+        this.playIndex(index, sid);
+      }, this.skipDebounceMs);
+      return;
+    }
+
+    this.playIndex(index, sid);
   }
 
   next() {
     if (this.currentIndex + 1 < this.sentences.length) {
-      this.jumpTo(this.currentIndex + 1);
+      this.jumpTo(this.currentIndex + 1, { debounce: true });
     }
   }
 
   prev() {
     if (this.currentIndex > 0) {
-      this.jumpTo(this.currentIndex - 1);
+      this.jumpTo(this.currentIndex - 1, { debounce: true });
     } else {
-      this.jumpTo(0);
+      this.jumpTo(0, { debounce: true });
     }
   }
 
@@ -597,9 +709,17 @@ export class AudioQueue {
 
   setChunkingMode(newMode) {
     if (!this.rawText) return;
+    this.clearSkipDebounce();
     this.chunkingModeOverride = newMode;
     this.rechunkPreservingPosition();
     this.sessionId += 1;
+    this.notifyKokoroCancel(this.sessionId);
+    if (this.status === 'paused') {
+      this.cleanupCurrentAudio();
+      this.onSentenceChange?.(this.currentIndex, this.sentences[this.currentIndex] || '');
+      this.emitState();
+      return;
+    }
     this.playIndex(this.currentIndex, this.sessionId);
   }
 
@@ -607,6 +727,7 @@ export class AudioQueue {
     if (!this.config) return;
     const preset = this.config.presets.find((p) => p.id === newPresetId);
     if (!preset) return;
+    this.clearSkipDebounce();
     this.presetId = newPresetId;
     this.speed = Number(preset.speed) || 1.0;
     this.chunkingModeOverride = null; // Adopt the new preset's chunking preference
@@ -624,25 +745,41 @@ export class AudioQueue {
 
     this.rechunkPreservingPosition();
     this.sessionId += 1;
+    this.notifyKokoroCancel(this.sessionId);
     this.playIndex(this.currentIndex, this.sessionId);
   }
 
   setSpeed(newSpeed) {
+    const prevSpeed = this.speed;
     const clamped = Math.min(2.5, Math.max(0.5, Number(newSpeed) || 1.0));
-    const ratio = this.speed ? clamped / this.speed : 1.0;
     this.speed = clamped;
 
-    for (const key of this.prefetchCache.keys()) {
-      if (key > this.currentIndex) {
-        this.prefetchCache.delete(key);
+    const { provider } = this.getActivePresetAndProvider();
+    const isKokoro = provider?.type === PROVIDER_TYPES.KOKORO_BROWSER;
+    const genSpeedChanged = !isKokoro || clampKokoroSpeed(prevSpeed) !== clampKokoroSpeed(clamped);
+
+    if (genSpeedChanged) {
+      for (const key of this.prefetchCache.keys()) {
+        if (key > this.currentIndex) {
+          this.prefetchCache.delete(key);
+        }
       }
     }
 
+    const nextRate = Math.min(2.5, Math.max(0.5, clamped / (this.currentAudioGeneratedSpeed || 1.0)));
+    this.currentPlaybackRate = nextRate;
+
     if (this.audioEl) {
-      this.audioEl.playbackRate = Math.min(2.5, Math.max(0.5, this.audioEl.playbackRate * ratio));
+      this.audioEl.preservesPitch = true;
+      if ('mozPreservesPitch' in this.audioEl) this.audioEl.mozPreservesPitch = true;
+      if ('webkitPreservesPitch' in this.audioEl) this.audioEl.webkitPreservesPitch = true;
+      this.audioEl.playbackRate = nextRate;
+    }
+    if (this.webAudioSource?.playbackRate) {
+      this.webAudioSource.playbackRate.value = nextRate;
     }
 
-    if (this.status === 'playing' || this.status === 'loading') {
+    if (genSpeedChanged && (this.status === 'playing' || this.status === 'loading')) {
       this.prefetchAhead(this.currentIndex, this.sessionId);
     }
 
@@ -688,7 +825,9 @@ export class AudioQueue {
   }
 
   stop(emit = true) {
+    this.clearSkipDebounce();
     this.sessionId += 1;
+    this.notifyKokoroCancel(this.sessionId);
     this.cleanupCurrentAudio();
     this.prefetchCache.clear();
     this.status = 'idle';

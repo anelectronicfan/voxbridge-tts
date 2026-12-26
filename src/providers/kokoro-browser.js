@@ -1,5 +1,10 @@
 import { ext, hasOffscreenApi, sendRuntimeMessage, arrayBufferToBase64 } from '../shared/browser-api.js';
-import { MSG, KOKORO_VOICES } from '../shared/constants.js';
+import {
+  MSG,
+  KOKORO_VOICES,
+  KOKORO_LEADING_SILENCE_MS,
+  clampKokoroSpeed,
+} from '../shared/constants.js';
 
 const OFFSCREEN_PATH = 'offscreen/offscreen.html';
 
@@ -9,9 +14,54 @@ let directLoadingPromise = null;
 // Serialize all Kokoro-82M ONNX inference calls so concurrent prefetches never
 // collide with "Session already started" in either Firefox or Chromium offscreen mode.
 let kokoroInferenceQueue = Promise.resolve();
+// Track highest monotonic session/request token per client so superseded jobs
+// return { cancelled: true } in 0ms without running ONNX inference.
+const latestKokoroTokenByClient = new Map();
 
-export function enqueueKokoroInference(task) {
-  const next = kokoroInferenceQueue.then(task, task);
+function recordKokoroToken(clientId = 'default', token = null) {
+  if (typeof token !== 'number' || !Number.isFinite(token)) return;
+  const key = clientId || 'default';
+  const prev = latestKokoroTokenByClient.get(key) ?? -Infinity;
+  if (token > prev) {
+    latestKokoroTokenByClient.set(key, token);
+  }
+}
+
+export function isKokoroTokenSuperseded(clientId = 'default', token = null) {
+  if (typeof token !== 'number' || !Number.isFinite(token)) return false;
+  const key = clientId || 'default';
+  const latest = latestKokoroTokenByClient.get(key);
+  return typeof latest === 'number' && token < latest;
+}
+
+export function cancelKokoroRequests(clientId = 'default', minToken = null) {
+  const key = clientId || 'default';
+  const prev = latestKokoroTokenByClient.get(key) ?? 0;
+  const nextToken =
+    typeof minToken === 'number' && Number.isFinite(minToken)
+      ? Math.max(prev, minToken)
+      : prev + 1;
+  latestKokoroTokenByClient.set(key, nextToken);
+
+  if (hasOffscreenApi) {
+    sendRuntimeMessage({
+      type: MSG.KOKORO_CANCEL,
+      target: 'offscreen',
+      payload: { clientId: key, token: nextToken },
+    }).catch(() => {});
+  }
+  return nextToken;
+}
+
+export function enqueueKokoroInference(task, { clientId = 'default', token = null } = {}) {
+  recordKokoroToken(clientId, token);
+  const run = () => {
+    if (isKokoroTokenSuperseded(clientId, token)) {
+      return { cancelled: true };
+    }
+    return task();
+  };
+  const next = kokoroInferenceQueue.then(run, run);
   kokoroInferenceQueue = next.catch(() => {});
   return next;
 }
@@ -99,13 +149,26 @@ async function checkVendorBundlePresent() {
  * Direct in-context runner used on Firefox (where MV3 background pages support
  * WebAssembly, WebGPU, and dynamic module imports without needing chrome.offscreen).
  */
-async function synthesizeDirectInContext(provider, preset, text, onProgress) {
+async function synthesizeDirectInContext(
+  provider,
+  preset,
+  text,
+  onProgress,
+  { clientId = 'default', token = null } = {}
+) {
+  if (isKokoroTokenSuperseded(clientId, token)) {
+    return { cancelled: true };
+  }
+
   return withBackgroundKeepAlive(async () => {
     const bundlePresent = await checkVendorBundlePresent();
     if (!bundlePresent) {
       throw new Error(
         'In-browser Kokoro-82M runtime is not bundled yet. Run "python3 scripts/fetch-kokoro-runtime.py && python3 scripts/build.py" in the voxbridge-tts folder and reload the extension.'
       );
+    }
+    if (isKokoroTokenSuperseded(clientId, token)) {
+      return { cancelled: true };
     }
 
     const modelId = preset.model || provider.modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX';
@@ -167,26 +230,38 @@ async function synthesizeDirectInContext(provider, preset, text, onProgress) {
       await directLoadingPromise;
     }
 
-    const voice = preset.voice || 'af_heart';
-    const speed = Number(preset.speed) || 1.0;
-    const audio = await directTts.generate(text, { voice, speed });
+    if (isKokoroTokenSuperseded(clientId, token)) {
+      return { cancelled: true };
+    }
 
-    // Always encode clean standard 16-bit PCM WAV from Float32Array samples
+    const voice = preset.voice || 'af_heart';
+    const genSpeed = clampKokoroSpeed(preset.speed);
+    const audio = await directTts.generate(text, { voice, speed: genSpeed });
+
+    // Always encode clean standard 16-bit PCM WAV with a tiny leading silence pad
+    // so audio hardware wake-up never clips chunk onsets.
     const blob =
       audio?.audio && audio.audio.length > 0
-        ? encodeFloat32ToWavBlob(audio.audio, audio.sampling_rate || 24000)
+        ? encodeFloat32ToWavBlob(audio.audio, audio.sampling_rate || 24000, KOKORO_LEADING_SILENCE_MS)
         : audio.toBlob();
     const buffer = await blob.arrayBuffer();
-    return { audioBase64: arrayBufferToBase64(buffer), mimeType: 'audio/wav' };
+    return {
+      audioBase64: arrayBufferToBase64(buffer),
+      mimeType: 'audio/wav',
+      generatedSpeed: genSpeed,
+    };
   });
 }
 
-export function encodeFloat32ToWavBlob(samples, sampleRate = 24000) {
+export function encodeFloat32ToWavBlob(samples, sampleRate = 24000, leadingSilenceMs = 0) {
   const numChannels = 1;
   const bytesPerSample = 2;
   const blockAlign = numChannels * bytesPerSample;
   const byteRate = sampleRate * blockAlign;
-  const dataSize = samples.length * bytesPerSample;
+  const padSamples =
+    leadingSilenceMs > 0 ? Math.max(0, Math.round((sampleRate * leadingSilenceMs) / 1000)) : 0;
+  const totalSamples = padSamples + samples.length;
+  const dataSize = totalSamples * bytesPerSample;
   const buffer = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buffer);
 
@@ -208,7 +283,8 @@ export function encodeFloat32ToWavBlob(samples, sampleRate = 24000) {
   writeStr(36, 'data');
   view.setUint32(40, dataSize, true);
 
-  let offset = 44;
+  // Leading silence samples are already zero-initialized in the ArrayBuffer.
+  let offset = 44 + padSamples * bytesPerSample;
   for (let i = 0; i < samples.length; i++) {
     const raw = samples[i];
     const s = Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
@@ -241,37 +317,68 @@ export function listKokoroBrowserVoices() {
   return KOKORO_VOICES;
 }
 
-export async function synthesizeKokoroBrowser(provider, preset, text, onProgress) {
+export async function synthesizeKokoroBrowser(
+  provider,
+  preset,
+  text,
+  onProgress,
+  { clientId = 'default', token = null } = {}
+) {
+  recordKokoroToken(clientId, token);
   const bundled = await checkVendorBundlePresent();
   if (!bundled) {
     throw new Error(
       'In-browser Kokoro-82M runtime is not bundled yet. Run "python3 scripts/fetch-kokoro-runtime.py && python3 scripts/build.py" in voxbridge-tts, then reload the extension.'
     );
   }
+  if (isKokoroTokenSuperseded(clientId, token)) {
+    return { cancelled: true };
+  }
 
   if (hasOffscreenApi) {
-    return enqueueKokoroInference(() =>
-      withBackgroundKeepAlive(async () => {
-        await ensureOffscreenDocument();
-        const res = await sendRuntimeMessage({
-          type: MSG.KOKORO_SYNTHESIZE,
-          target: 'offscreen',
-          payload: {
-            text,
-            voice: preset.voice || 'af_heart',
-            speed: Number(preset.speed) || 1.0,
-            modelId: preset.model || provider.modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
-            dtype: provider.dtype || 'q8',
-            device: provider.device || 'auto',
-          },
-        });
-        if (!res || !res.ok) {
-          throw new Error(res?.error || 'Offscreen Kokoro synthesis failed.');
-        }
-        return { audioBase64: res.audioBase64, mimeType: res.mimeType || 'audio/wav' };
-      })
+    const genSpeed = clampKokoroSpeed(preset.speed);
+    return enqueueKokoroInference(
+      () =>
+        withBackgroundKeepAlive(async () => {
+          if (isKokoroTokenSuperseded(clientId, token)) {
+            return { cancelled: true };
+          }
+          await ensureOffscreenDocument();
+          if (isKokoroTokenSuperseded(clientId, token)) {
+            return { cancelled: true };
+          }
+          const res = await sendRuntimeMessage({
+            type: MSG.KOKORO_SYNTHESIZE,
+            target: 'offscreen',
+            payload: {
+              text,
+              voice: preset.voice || 'af_heart',
+              speed: genSpeed,
+              modelId: preset.model || provider.modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
+              dtype: provider.dtype || 'q8',
+              device: provider.device || 'auto',
+              clientId,
+              token,
+            },
+          });
+          if (res?.cancelled) {
+            return { cancelled: true };
+          }
+          if (!res || !res.ok) {
+            throw new Error(res?.error || 'Offscreen Kokoro synthesis failed.');
+          }
+          return {
+            audioBase64: res.audioBase64,
+            mimeType: res.mimeType || 'audio/wav',
+            generatedSpeed: Number(res.generatedSpeed) || genSpeed,
+          };
+        }),
+      { clientId, token }
     );
   }
 
-  return enqueueKokoroInference(() => synthesizeDirectInContext(provider, preset, text, onProgress));
+  return enqueueKokoroInference(
+    () => synthesizeDirectInContext(provider, preset, text, onProgress, { clientId, token }),
+    { clientId, token }
+  );
 }

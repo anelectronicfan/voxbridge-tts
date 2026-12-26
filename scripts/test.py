@@ -277,13 +277,50 @@ print('\n=== Suite 3: Text Processing & Chunking ===');
   const mod = new Function(
     stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/shared/text-processing.js') + '\n' +
-    'return { CHUNKING_MODES, splitIntoChunks, normalizeTextForSpeech };'
+    'return { CHUNKING_MODES, splitIntoChunks, normalizeTextForSpeech, formatTextForSpeech, isSpeakableChunk };'
   )();
 
   assertEq(
     mod.normalizeTextForSpeech('Hello\u200B  world\r\n\r\n\r\nNext'),
     'Hello world\n\nNext',
     'normalizeTextForSpeech strips zero-width chars and collapses newlines'
+  );
+
+  // DR-008 / DR-009: Drop punctuation/symbol-only chunks (>>), don't split URLs at ?, normalize minus/URLs/~/vs.
+  const punctChunks = mod.splitIntoChunks('>>\n\n---\n\n▶\n\nReal reply text here.', {
+    mode: mod.CHUNKING_MODES.SENTENCE,
+    maxChars: 240,
+  });
+  assertEq(punctChunks.length, 1, 'splitIntoChunks drops punctuation/symbol-only chunks like >>');
+  assertEq(punctChunks[0], 'Real reply text here.', 'Only speakable chunk survives punctuation filter');
+  assertEq(mod.splitIntoChunks('>>', { mode: mod.CHUNKING_MODES.FULL }).length, 0, 'Full mode drops punctuation-only text');
+
+  const urlChunks = mod.splitIntoChunks('Watch https://www.youtube.com/watch?v=cGgP9dgxQ_s Embed now.', {
+    mode: mod.CHUNKING_MODES.SENTENCE,
+    maxChars: 240,
+  });
+  assertEq(urlChunks.length, 1, 'Sentence chunking never splits bare URLs at ?');
+  assert(urlChunks[0].includes('https://www.youtube.com/watch?v=cGgP9dgxQ_s'), 'Preserves complete bare URL intact in display chunk');
+
+  assertEq(
+    mod.formatTextForSpeech('Check https://x.com/gundam_info/status/2136790604504011216.'),
+    'Check link to x.com.',
+    'formatTextForSpeech shortens long bare URLs to spoken hostname without 19-digit IDs'
+  );
+  assertEq(
+    mod.formatTextForSpeech('Watch https://www.youtube.com/watch?v=cGgP9dgxQ_s Embed'),
+    'Watch link to youtube.com Embed',
+    'formatTextForSpeech strips www. from spoken URL hostname'
+  );
+  assertEq(
+    mod.formatTextForSpeech('A link marked − indicates a negative relation, e.g. −15.'),
+    'A link marked minus indicates a negative relation, e.g. minus 15.',
+    'formatTextForSpeech normalizes Unicode minus U+2212 to spoken minus'
+  );
+  assertEq(
+    mod.formatTextForSpeech('The Biggest Claims vs. Reality at ~7,000-foot elevation ▶'),
+    'The Biggest Claims versus Reality at about 7,000-foot elevation',
+    'formatTextForSpeech cleans vs., ~number, and decorative play symbol'
   );
 
   const sample = [
@@ -317,7 +354,7 @@ async function testKokoroSuite() {
     stripEsm('src/shared/browser-api.js') + '\n' +
     stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/providers/kokoro-browser.js') + '\n' +
-    'return { resolveKokoroDeviceAndDtype, encodeFloat32ToWavBlob, enqueueKokoroInference };'
+    'return { resolveKokoroDeviceAndDtype, encodeFloat32ToWavBlob, enqueueKokoroInference, cancelKokoroRequests, clampKokoroSpeed };'
   )();
 
   // WebGPU must ALWAYS force fp32 regardless of requested quantization
@@ -389,7 +426,74 @@ async function testKokoroSuite() {
   assertEq(r2Err, 'boom-2', 'task 2 error propagates to caller');
   assertEq(r3, 'ok-3', 'queue recovers cleanly after failed task');
   assertEq(r4, 'ok-4', 'subsequent task completes cleanly');
-  print('  PASS: Kokoro precision rules, 16-bit PCM WAV, and ONNX serialization verified');
+
+  // DR-007: Kokoro speed clamping + leading silence pad (40ms = 960 samples @ 24kHz)
+  assertEq(mod.clampKokoroSpeed(2.0), 1.25, 'clampKokoroSpeed caps 2.0x to 1.25x to prevent onset syllable clipping');
+  assertEq(mod.clampKokoroSpeed(1.5), 1.25, 'clampKokoroSpeed caps 1.5x to 1.25x');
+  assertEq(mod.clampKokoroSpeed(1.0), 1.0, 'clampKokoroSpeed preserves 1.0x');
+  assertEq(mod.clampKokoroSpeed(0.75), 0.85, 'clampKokoroSpeed floors 0.75x to 0.85x');
+
+  const paddedBlob = mod.encodeFloat32ToWavBlob(new Float32Array([0.5, -0.5]), 24000, 40);
+  const paddedBuf = await paddedBlob.arrayBuffer();
+  const pdv = new DataView(paddedBuf);
+  assertEq(pdv.getUint32(40, true), (960 + 2) * 2, 'WAV leadingSilenceMs=40 prepends 960 silence samples @ 24kHz');
+  assertEq(pdv.getInt16(44, true), 0, 'First padded sample is digital silence (0)');
+  assertEq(pdv.getInt16(44 + 959 * 2, true), 0, 'Last padded sample is digital silence (0)');
+  assert(pdv.getInt16(44 + 960 * 2, true) > 16000, 'Waveform begins immediately after leading silence pad');
+
+  // DR-009: Stale queued Kokoro jobs return { cancelled: true } in 0ms without running ONNX inference
+  let releaseFirst;
+  let markFirstStarted;
+  const firstStarted = new Promise((r) => { markFirstStarted = r; });
+  const ranTokens = [];
+  const k1 = mod.enqueueKokoroInference(
+    () => new Promise((resolve) => {
+      ranTokens.push(1);
+      releaseFirst = () => resolve('done-1');
+      markFirstStarted();
+    }),
+    { clientId: 'tab-skip', token: 1 }
+  );
+  await firstStarted; // k1 is now actively running ONNX inference
+  const k2 = mod.enqueueKokoroInference(() => { ranTokens.push(2); return 'done-2'; }, { clientId: 'tab-skip', token: 2 });
+  const k3 = mod.enqueueKokoroInference(() => { ranTokens.push(3); return 'done-3'; }, { clientId: 'tab-skip', token: 3 });
+  const k4 = mod.enqueueKokoroInference(() => { ranTokens.push(4); return 'done-4'; }, { clientId: 'tab-skip', token: 4 });
+  const k5 = mod.enqueueKokoroInference(() => { ranTokens.push(5); return 'done-5'; }, { clientId: 'tab-skip', token: 5 });
+
+  releaseFirst();
+  const [kr1, kr2, kr3, kr4, kr5] = await Promise.all([k1, k2, k3, k4, k5]);
+  assertEq(kr1, 'done-1', 'in-flight job 1 completes');
+  assertEq(kr2?.cancelled, true, 'superseded job 2 returns { cancelled: true }');
+  assertEq(kr3?.cancelled, true, 'superseded job 3 returns { cancelled: true }');
+  assertEq(kr4?.cancelled, true, 'superseded job 4 returns { cancelled: true }');
+  assertEq(kr5, 'done-5', 'latest target job 5 runs immediately after job 1');
+  assertEq(ranTokens.join(','), '1,5', 'stale queued Kokoro jobs never invoke ONNX inference');
+
+  // Explicit cancelKokoroRequests supersedes queued work even without a follow-up request
+  let releaseBlocker;
+  let markBlockerStarted;
+  const blockerStarted = new Promise((r) => { markBlockerStarted = r; });
+  const b1 = mod.enqueueKokoroInference(
+    () => new Promise((resolve) => {
+      releaseBlocker = () => resolve('b1');
+      markBlockerStarted();
+    }),
+    { clientId: 'tab-cancel', token: 10 }
+  );
+  await blockerStarted;
+  let cancelledTaskRan = false;
+  const b2 = mod.enqueueKokoroInference(
+    () => { cancelledTaskRan = true; return 'b2'; },
+    { clientId: 'tab-cancel', token: 11 }
+  );
+  mod.cancelKokoroRequests('tab-cancel', 12);
+  releaseBlocker();
+  const br2 = await b2;
+  await b1;
+  assertEq(br2?.cancelled, true, 'cancelKokoroRequests marks queued jobs cancelled');
+  assertEq(cancelledTaskRan, false, 'cancelled Kokoro task never runs');
+
+  print('  PASS: Kokoro precision rules, 16-bit PCM WAV, speed clamping, and stale-queue superseding verified');
 }
 
 // ============================================================================
@@ -539,7 +643,120 @@ async function testAudioQueueSuite() {
   assertEq(q5.sentences.length, 2, 'Re-chunking to paragraph mode yields 2 paragraphs');
   assertEq(q5.currentIndex, 1, 'Re-chunking preserves position in paragraph 2');
 
-  print('  PASS: AudioQueue fallback, voice picker, deferred prefetch, retry, and re-chunking verified');
+  // 5f: DR-007 instant Pause while status === 'loading' aborts playback start & resumes cleanly
+  let resolveLoadingChunk;
+  const cancelMsgs = [];
+  runtimeHandler = (msg) => {
+    if (msg.type === 'VOXBRIDGE_KOKORO_CANCEL') {
+      cancelMsgs.push(msg.payload);
+      return Promise.resolve({ ok: true });
+    }
+    if (!resolveLoadingChunk) {
+      return new Promise((r) => { resolveLoadingChunk = r; });
+    }
+    return Promise.resolve({ ok: true, audioBase64: btoa('resumed'), mimeType: 'audio/wav', generatedSpeed: 1.0 });
+  };
+  let playedCount = 0;
+  const q6 = new mod.AudioQueue({});
+  q6.playAudioPayload = async () => { playedCount++; };
+  const startLoadingP = q6.start(
+    'This is the first slow chunk waiting for Kokoro synthesis. This is the second chunk ready for jumping.',
+    {
+      config: cfg3,
+      presetId: 'preset-kokoro-browser',
+    }
+  );
+  await Promise.resolve();
+  assertEq(q6.sentences.length, 2, 'Test text splits into 2 chunks');
+  assertEq(q6.status, 'loading', 'Queue enters loading state while synthesizing');
+  q6.togglePlayPause();
+  assertEq(q6.status, 'paused', 'DR-007: Clicking Play/Pause during loading immediately transitions to paused');
+  assert(cancelMsgs.length >= 1, 'Pause during loading dispatches KOKORO_CANCEL');
+  resolveLoadingChunk({ ok: true, audioBase64: btoa('late'), mimeType: 'audio/wav', generatedSpeed: 1.0 });
+  await startLoadingP;
+  assertEq(playedCount, 0, 'DR-007: Late-resolving synthesis does not start playback after Pause');
+  assertEq(q6.status, 'paused', 'Queue stays paused after late synthesis resolves');
+
+  // 5g: DR-008 silent paused jump updates index & highlight without synthesizing or flashing loading
+  const seenStatuses = [];
+  const seenHighlights = [];
+  let synthCallsDuringPausedJump = 0;
+  runtimeHandler = (msg) => {
+    if (msg.type === 'VOXBRIDGE_SYNTHESIZE') synthCallsDuringPausedJump++;
+    return Promise.resolve({ ok: true, audioBase64: btoa('ok'), mimeType: 'audio/wav', generatedSpeed: 1.0 });
+  };
+  q6.onStateChange = (st) => seenStatuses.push(st.status);
+  q6.onSentenceChange = (idx, txt) => seenHighlights.push({ idx, txt });
+  q6.jumpTo(1);
+  assertEq(q6.currentIndex, 1, 'DR-008: Paused jump updates currentIndex');
+  assertEq(q6.status, 'paused', 'DR-008: Paused jump keeps status paused');
+  assertEq(synthCallsDuringPausedJump, 0, 'DR-008: Paused jump triggers zero synthesis calls');
+  assert(!seenStatuses.includes('loading'), 'DR-008: Paused jump never flashes Synthesizing/loading');
+  assertEq(seenHighlights[seenHighlights.length - 1]?.idx, 1, 'DR-008: Paused jump updates page highlight');
+
+  // Resuming after a paused jump synthesizes and plays the jumped-to chunk cleanly
+  let markResumedPlayed;
+  const resumedPlayed = new Promise((r) => { markResumedPlayed = r; });
+  q6.playAudioPayload = async () => { playedCount++; markResumedPlayed(); };
+  q6.resume();
+  await resumedPlayed;
+  assertEq(synthCallsDuringPausedJump, 1, 'Resuming after paused jump synthesizes target chunk');
+  assertEq(playedCount, 1, 'Resuming after paused jump plays target chunk');
+
+  // 5h: DR-009 rapid Next/Prev skipping debounces into 1 final synthesis call
+  const skipSynthTexts = [];
+  runtimeHandler = (msg) => {
+    if (msg.type === 'VOXBRIDGE_SYNTHESIZE') {
+      skipSynthTexts.push(msg.payload.text);
+      return Promise.resolve({ ok: true, audioBase64: btoa('ok'), mimeType: 'audio/wav', generatedSpeed: 1.0 });
+    }
+    return Promise.resolve({ ok: true });
+  };
+  const q7 = new mod.AudioQueue({});
+  q7.playAudioPayload = async () => new Promise(() => {}); // Hold in playing state
+  const q7Cfg = mod.createDefaultConfig();
+  q7Cfg.presets.find((p) => p.id === 'preset-kokoro-browser').prefetchCount = 0;
+  q7.start('One sentence here. Two sentence here. Three sentence here. Four sentence here. Five sentence here.', {
+    config: q7Cfg,
+    presetId: 'preset-kokoro-browser',
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  const beforeSkips = skipSynthTexts.length;
+  q7.next();
+  q7.next();
+  q7.next();
+  q7.next();
+  assertEq(q7.currentIndex, 4, 'Rapid next() updates currentIndex immediately to chunk 4');
+  assertEq(skipSynthTexts.length, beforeSkips, 'Debounced rapid skips do not spam background synthesis immediately');
+  globalThis.__flushTimers();
+  await Promise.resolve();
+  await Promise.resolve();
+  assertEq(skipSynthTexts.length, beforeSkips + 1, 'Debounced rapid skips dispatch only 1 synthesis for the final target chunk');
+  assert(skipSynthTexts[skipSynthTexts.length - 1].includes('Five sentence here.'), 'Final synthesized chunk matches rapid-skip target');
+
+  // 5i: DR-007 2x Kokoro playback applies remaining speed via pitch-preserved playbackRate (2.0 / 1.25 = 1.6)
+  const capturedRates = [];
+  runtimeHandler = (msg) => {
+    if (msg.type === 'VOXBRIDGE_SYNTHESIZE') {
+      return Promise.resolve({ ok: true, audioBase64: btoa('wav'), mimeType: 'audio/wav', generatedSpeed: 1.25 });
+    }
+    return Promise.resolve({ ok: true });
+  };
+  const q8 = new mod.AudioQueue({});
+  q8.playAudioPayload = async (_b64, _mime, _sid, rate) => { capturedRates.push(rate); };
+  const cfg2x = mod.createDefaultConfig();
+  cfg2x.presets.find((p) => p.id === 'preset-kokoro-browser').speed = 2.0;
+  cfg2x.presets.find((p) => p.id === 'preset-kokoro-browser').prefetchCount = 0;
+  await q8.start('DevEx and Pandemic at double speed.', {
+    config: cfg2x,
+    presetId: 'preset-kokoro-browser',
+  });
+  assertEq(capturedRates.length, 1, '2x Kokoro chunk played cleanly');
+  assert(Math.abs(capturedRates[0] - 1.6) < 0.001, 'DR-007: 2x Kokoro applies 1.6x playbackRate on top of 1.25x clamped model audio (net 2.0x)');
+
+  print('  PASS: AudioQueue fallback, pause-during-loading, paused jump, skip debounce & 2x playbackRate verified');
 }
 
 // ============================================================================
@@ -888,6 +1105,71 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
     assert(!text.includes('Sponsored Roblox Promo') && !text.includes('People also search for') && !text.includes('Initial release date'), 'Google DR-007: strips ads, #botstuff, and #rhs sidebar');
   }
 
+  // 1a-ii. Google AI Overview DR-008 regressions: inline [role="button"] entity links + live plain-div YouTube card
+  {
+    const { h, body, highlightsMap } = createMockDOM('https://www.google.com/search?q=history+of+roblox');
+    const aiContent = h('div', { 'data-subtree': 'aimc' }, [
+      h('div', { role: 'heading', 'aria-level': '2' }, ['AI Overview']),
+      h('div', { class: 'Y3BBE' }, [
+        'Physics roots: Co-founders ',
+        h('span', { role: 'button', tabindex: '0' }, ['David Baszucki']),
+        ' and ',
+        h('a', { role: 'button', tabindex: '0' }, ['Erik Cassel']),
+        ' previously worked on educational physics software at Knowledge Revolution.',
+        h('span', { role: 'button', 'aria-label': 'View related links' }, []),
+        h('span', { role: 'button', 'aria-haspopup': 'menu' }, ['Options']),
+        h('span', { role: 'button' }, ['1']),
+      ]),
+      // Live Firefox inline YouTube card (plain <div>, NOT <video-voyager>)
+      h('div', { class: 'yt-live-card' }, [
+        h('a', { href: 'https://www.youtube.com/watch?v=roblox123' }, [
+          h('div', {}, ['The ENTIRE History of Roblox in 12 Minutes']),
+        ]),
+        h('div', {}, ['6.8K views · 4 months ago']),
+        h('div', {}, ['YouTube · Neklo']),
+      ]),
+      // Also test a JS-driven YouTube card without an <a href>
+      h('div', { class: 'yt-jsaction-card' }, [
+        h('div', {}, ['Roblox Documentary Mini']),
+        h('div', {}, ['12.4K views · 2 months ago']),
+        h('div', {}, ['YouTube · GameHistory']),
+      ]),
+      h('div', { class: 'Y3BBE' }, [
+        h('span', {}, ['The mural ']),
+        h('mark', {}, ['(removed in 2018)—\u200B']),
+        h('span', {}, [' sparked decades of internet theories and marketing campaigns.']),
+      ]),
+      h('div', { role: 'button' }, ['Show more']),
+      h('span', { role: 'button' }, ['Show more']),
+    ]);
+    body.appendChild(h('div', { id: 'rcnt' }, [
+      h('div', { id: 'center_col' }, [
+        h('div', { id: 'm-x-content', 'data-subtree': 'aimfl' }, [aiContent]),
+      ]),
+    ]));
+
+    const { text, root } = domMod.extractReadablePageText();
+    assert(text.includes('Co-founders David Baszucki and Erik Cassel previously worked'), 'DR-008 CRITICAL: preserves inline [role="button"] entity names inside Google AI Overview prose');
+    assert(!text.includes('Options') && !text.includes('Show more'), 'DR-008: still excludes block/menu/UI [role="button"] controls');
+    assert(!text.includes('ENTIRE History of Roblox') && !text.includes('6.8K views') && !text.includes('YouTube · Neklo'), 'DR-008: excludes live plain-div YouTube card with watch link');
+    assert(!text.includes('Roblox Documentary Mini') && !text.includes('12.4K views') && !text.includes('YouTube · GameHistory'), 'DR-008: excludes live JS-driven YouTube card with views·ago + YouTube metadata');
+
+    // DR-006 / DR-008 highlighting across inline [role="button"] entities, zero-width spaces & em-dashes
+    const hl = new domMod.PageHighlighter();
+    hl.indexRoot(root);
+    hl.highlightSentence('Physics roots: Co-founders David Baszucki and Erik Cassel previously worked on educational physics software at Knowledge Revolution.', true);
+    assert(highlightsMap.has('voxbridge-spoken'), 'DR-008: highlights prose containing inline [role="button"] entity links');
+
+    hl.highlightSentence('The mural (removed in 2018)— sparked decades of internet theories and marketing campaigns.', true);
+    const emRange = highlightsMap.get('voxbridge-spoken')?.range;
+    assert(Boolean(emRange), 'DR-006: highlights styled <mark> + em-dash + zero-width space sentence');
+    assert(emRange && emRange.endContainer.nodeValue.includes('marketing campaigns.'), 'DR-006: highlight extends all the way through trailing words past em-dash');
+
+    // Stale highlight clearing on non-matching chunk
+    hl.highlightSentence('Completely unmatched chunk text that should clear highlight.', true);
+    assert(!highlightsMap.has('voxbridge-spoken'), 'DR-008: clears stale highlight immediately when chunk cannot match');
+  }
+
   // 1b. Bing Search + Copilot Answer
   {
     const { h, body } = createMockDOM('https://www.bing.com/search?q=history+of+roblox');
@@ -1041,6 +1323,16 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
               h('span', { class: 'mw-editsection' }, ['[', h('a', {}, ['edit']), ']']),
             ]),
             h('p', {}, ['Jay Forrester pioneered system dynamics modeling at MIT during the late 1950s to study industrial feedback behavior.']),
+            h('div', { class: 'mw-heading mw-heading2' }, [
+              h('h2', { id: 'See_also' }, ['See also']),
+              h('span', { class: 'mw-editsection' }, ['[', h('a', {}, ['edit']), ']']),
+            ]),
+            h('ul', {}, [h('li', {}, [h('a', {}, ['System dynamics'])])]),
+            h('div', { class: 'mw-heading mw-heading2' }, [
+              h('h2', { id: 'External_links' }, ['External links']),
+              h('span', { class: 'mw-editsection' }, ['[', h('a', {}, ['edit']), ']']),
+            ]),
+            h('ul', {}, [h('li', {}, ['The story of what impacts cod population in the UK via National Centre for Research Methods.'])]),
             h('div', { class: 'reflist mw-references-wrap' }, [h('ol', { class: 'references' }, [h('li', {}, ['^ Meadows, Donella (2008). Thinking in Systems. ' + 'Ref detail. '.repeat(60)])])]),
             h('div', { class: 'navbox' }, [h('table', {}, [h('tr', {}, [h('td', {}, ['Systems theory topics: Cybernetics — ' + 'Link '.repeat(130)])])])]),
           ]),
@@ -1050,12 +1342,23 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
       ]),
     ]));
 
-    const { text } = domMod.extractReadablePageText();
+    const { text, root } = domMod.extractReadablePageText();
     assert(text.startsWith('Causal loop diagram'), 'Wikipedia DR-003: preserves <header><h1> title at start');
     assert(text.includes('A causal loop diagram (CLD) is a causal diagram that visualizes how different variables in a system are causally interrelated.'), 'Wikipedia DR-003: reads lead paragraph cleanly');
     assert(text.includes('History') && text.includes('Jay Forrester pioneered system dynamics modeling'), 'Wikipedia DR-003: reads sections in order');
     assert(!text.includes('Example of a positive reinforcing loop') && !text.includes('[notes 1]') && !text.includes('[1]') && !text.includes('[edit]'), 'Wikipedia DR-003: strips figure caption, footnotes & [edit]');
     assert(!text.includes('From Wikipedia') && !text.includes('For other uses') && !text.includes('additional citations') && !text.includes('Meadows, Donella') && !text.includes('Systems theory topics') && !text.includes('Categories:'), 'Wikipedia DR-003: strips chrome, infobox, hatnote, ambox, large reflist & navbox');
+    assert(!text.includes('See also') && !text.includes('External links') && !text.includes('cod population in the UK'), 'Wikipedia DR-008: stops extraction at See also / External links end-matter headings');
+
+    // DR-008: Leading bold/link Wikipedia lead paragraph highlights from exact start ("A ") through end (skipping <figure> & <sup>)
+    const wikiHl = new domMod.PageHighlighter();
+    wikiHl.indexRoot(root);
+    wikiHl.highlightSentence('A causal loop diagram (CLD) is a causal diagram that visualizes how different variables in a system are causally interrelated.', true);
+    const wikiRange = globalThis.CSS.highlights.get('voxbridge-spoken')?.range;
+    assert(Boolean(wikiRange), 'Wikipedia DR-008: highlights lead sentence starting with leading <b> markup');
+    assertEq(wikiRange?.startContainer?.nodeValue, 'A ', 'Wikipedia DR-008: startContainer lands cleanly on leading "A " text node (not preceding figure)');
+    assertEq(wikiRange?.startOffset, 0, 'Wikipedia DR-008: highlight starts at offset 0 of opening sentence');
+    assert(wikiRange?.endContainer?.nodeValue?.includes('causally interrelated.'), 'Wikipedia DR-008: highlight reaches exact end of sentence before footnote [1]');
   }
 
   // 2b. Fandom / Wikia (MediaWiki-derived)
@@ -1275,6 +1578,57 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
     const { text } = domMod.extractReadablePageText();
     assert(text.includes('Local Neural TTS Thread') && text.includes('running Kokoro locally') && text.includes('running on CPU only is painful') && text.includes('streams faster than real time'), '4chan: reads form#delform thread subject, OP, greentext & replies');
     assert(!text.includes('/g/ - Technology') && !text.includes('tts-bench.png') && !text.includes('Anonymous') && !text.includes('98765432') && !text.includes('>>') && !text.includes('Delete Post') && !text.includes('trademarks'), '4chan: strips board chrome, fileText, postInfo metadata & >>quotelinks');
+  }
+
+  // 3c-ii. 4chan multi-thread board index page (DR-009 / US-10: pick .board over first .thread + strip .summary)
+  {
+    const { h, body } = createMockDOM('https://boards.4chan.org/a/');
+    body.appendChild(h('div', { id: 'boardNavDesktop' }, ['[a / g / v]']));
+    body.appendChild(h('form', { name: 'delform', id: 'delform' }, [
+      h('div', { class: 'board' }, [
+        h('div', { class: 'thread', id: 't100' }, [
+          h('div', { class: 'postContainer opContainer' }, [
+            h('div', { class: 'post op' }, [
+              h('div', { class: 'postInfo desktop' }, [
+                h('span', { class: 'subject' }, ['One Piece']),
+                h('span', { class: 'nameBlock' }, ['Anonymous']),
+              ]),
+              h('blockquote', { class: 'postMessage' }, ['How is Usopp supposed to beat a teleporting sniper in the final arc?']),
+            ]),
+          ]),
+          h('span', { class: 'summary desktop' }, ['100 replies and 43 images omitted. ', h('a', {}, ['Click here']), ' to view.']),
+          h('div', { class: 'postContainer replyContainer' }, [
+            h('div', { class: 'sideArrows' }, ['>>']),
+            h('div', { class: 'post reply' }, [
+              h('blockquote', { class: 'postMessage' }, ['Observation Haki will carry the whole duel.']),
+            ]),
+          ]),
+        ]),
+        h('div', { class: 'thread', id: 't200' }, [
+          h('div', { class: 'postContainer opContainer' }, [
+            h('div', { class: 'post op' }, [
+              h('div', { class: 'postInfo desktop' }, [
+                h('span', { class: 'subject' }, ['Mobile Suit Gundam PV2']),
+                h('span', { class: 'nameBlock' }, ['Anonymous']),
+              ]),
+              h('blockquote', { class: 'postMessage' }, ['The new hand-drawn mecha animation trailer looks surprisingly sharp.']),
+            ]),
+          ]),
+          h('span', { class: 'summary desktop' }, ['10 replies and 10 images omitted. ', h('a', {}, ['Click here']), ' to view.']),
+          h('div', { class: 'postContainer replyContainer' }, [
+            h('div', { class: 'post reply' }, [
+              h('blockquote', { class: 'postMessage' }, ['In 30 years of watching Gundam this is the cleanest mechanical design yet.']),
+            ]),
+          ]),
+        ]),
+      ]),
+      h('div', { class: 'bottomCtrl' }, [h('span', {}, ['Delete Post'])]),
+    ]));
+
+    const { text, root } = domMod.extractReadablePageText();
+    assert(root.className.includes('board'), '4chan DR-009 / US-10: multi-thread board index picks .board instead of first .thread');
+    assert(text.includes('One Piece') && text.includes('teleporting sniper') && text.includes('Mobile Suit Gundam PV2') && text.includes('30 years of watching Gundam'), '4chan DR-009 / US-10: extracts all visible threads on board index');
+    assert(!text.includes('100 replies and 43 images omitted') && !text.includes('Click here to view') && !text.includes('10 replies and 10 images omitted'), '4chan DR-009: excludes .summary omitted-reply banners');
   }
 
   // 3d. Hacker News (pure table layout: #hnmain > tr#bigbox > .fatitem + .comment-tree)

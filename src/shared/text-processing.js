@@ -15,6 +15,13 @@ const ABBREVIATIONS = new Set([
   'e.g', 'i.e', 'u.s', 'u.k', 'u.n', 'a.m', 'p.m',
 ]);
 
+const BARE_URL_PATTERN = /https?:\/\/[^\s<>()]+/gi;
+
+export function isSpeakableChunk(text) {
+  if (!text) return false;
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
 export function normalizeTextForSpeech(text) {
   if (!text) return '';
   return text
@@ -23,6 +30,62 @@ export function normalizeTextForSpeech(text) {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/**
+ * Formats a display chunk into clean spoken text for neural & browser TTS engines
+ * (without altering the display chunk used for DOM highlighting).
+ */
+export function formatTextForSpeech(text) {
+  if (!text) return '';
+  let out = normalizeTextForSpeech(text);
+
+  // Replace bare URLs with a concise spoken hostname ("link to x.com") so
+  // 19-digit tweet IDs and query strings aren't read aloud digit-by-digit.
+  out = out.replace(BARE_URL_PATTERN, (rawUrl) => {
+    const trailingMatch = rawUrl.match(/[.,;:!?)\]"'”’]+$/);
+    const trailing = trailingMatch ? trailingMatch[0] : '';
+    const cleanUrl = trailing ? rawUrl.slice(0, -trailing.length) : rawUrl;
+    const hostMatch = cleanUrl.match(/^https?:\/\/(?:www\.)?([^/?#]+)/i);
+    if (!hostMatch) return rawUrl;
+    const host = hostMatch[1].toLowerCase();
+    return `link to ${host}${trailing}`;
+  });
+
+  // Normalize Unicode minus U+2212 ("−") so Kokoro doesn't silently drop it
+  out = out
+    .replace(/(\s|^|[(\[{"'“‘])\u2212(?=\s|$|[.,;:!?)\]"'”’])/g, '$1minus')
+    .replace(/(\s|^|[(\[{"'“‘])\u2212(?=\d)/g, '$1minus ')
+    .replace(/\u2212/g, ' minus ');
+
+  // Clean common shorthand/symbols that Kokoro mispronounces
+  out = out
+    .replace(/(^|[\s(\[{"'“‘])~(?=\s*\$?\d)/g, '$1about ')
+    .replace(/\bvs\.(?=\s|$|[),;:])/gi, 'versus')
+    .replace(/[\u25B6\u25B8\u25BA]/g, ' ');
+
+  return out.replace(/[ \t]{2,}/g, ' ').trim();
+}
+
+function maskBareUrls(text) {
+  const urls = [];
+  const masked = text.replace(BARE_URL_PATTERN, (rawUrl) => {
+    const trailingMatch = rawUrl.match(/[.,;:!?)\]"'”’]+$/);
+    const trailing = trailingMatch ? trailingMatch[0] : '';
+    const cleanUrl = trailing ? rawUrl.slice(0, -trailing.length) : rawUrl;
+    const idx = urls.length;
+    urls.push(cleanUrl);
+    return `VBURLTOKEN${idx}END${trailing}`;
+  });
+  return { masked, urls };
+}
+
+function unmaskBareUrls(text, urls) {
+  if (!urls || urls.length === 0) return text;
+  return text.replace(/VBURLTOKEN(\d+)END/g, (m, idxStr) => {
+    const idx = Number(idxStr);
+    return idx >= 0 && idx < urls.length ? urls[idx] : m;
+  });
 }
 
 function splitLongClause(sentence, maxLen) {
@@ -90,19 +153,20 @@ function fallbackSentenceSplit(text) {
 }
 
 function splitParagraphIntoSentences(para, maxLen) {
+  const { masked, urls } = maskBareUrls(para);
   let rawSentences = [];
   if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
     try {
       const segmenter = new Intl.Segmenter(undefined, { granularity: 'sentence' });
-      for (const seg of segmenter.segment(para)) {
+      for (const seg of segmenter.segment(masked)) {
         const s = seg.segment.trim();
         if (s) rawSentences.push(s);
       }
     } catch {
-      rawSentences = fallbackSentenceSplit(para);
+      rawSentences = fallbackSentenceSplit(masked);
     }
   } else {
-    rawSentences = fallbackSentenceSplit(para);
+    rawSentences = fallbackSentenceSplit(masked);
   }
 
   const merged = [];
@@ -118,7 +182,8 @@ function splitParagraphIntoSentences(para, maxLen) {
   const out = [];
   for (const s of merged) {
     for (const c of splitLongClause(s, maxLen)) {
-      if (c.trim()) out.push(c.trim());
+      const restored = unmaskBareUrls(c.trim(), urls).trim();
+      if (isSpeakableChunk(restored)) out.push(restored);
     }
   }
   return out;
@@ -160,11 +225,12 @@ export function splitIntoChunks(rawText, { mode = CHUNKING_MODES.BALANCED, maxCh
       : (CHUNKING_DEFAULT_CHARS[effectiveMode] || 650);
 
   if (effectiveMode === CHUNKING_MODES.FULL) {
+    if (!isSpeakableChunk(normalized)) return [];
     if (normalized.length <= resolvedMax) {
       return [normalized];
     }
     // Only split mega-articles at paragraph/sentence boundaries if they exceed the cap
-    const paragraphs = normalized.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+    const paragraphs = normalized.split(/\n+/).map((p) => p.trim()).filter(isSpeakableChunk);
     const chunks = [];
     let current = '';
     for (const p of paragraphs) {
@@ -187,10 +253,10 @@ export function splitIntoChunks(rawText, { mode = CHUNKING_MODES.BALANCED, maxCh
       }
     }
     if (current) chunks.push(current);
-    return chunks;
+    return chunks.filter(isSpeakableChunk);
   }
 
-  const paragraphs = normalized.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const paragraphs = normalized.split(/\n+/).map((p) => p.trim()).filter(isSpeakableChunk);
   const chunks = [];
 
   if (effectiveMode === CHUNKING_MODES.PARAGRAPH) {
@@ -202,7 +268,7 @@ export function splitIntoChunks(rawText, { mode = CHUNKING_MODES.BALANCED, maxCh
         chunks.push(...packSentences(sents, resolvedMax));
       }
     }
-    return chunks;
+    return chunks.filter(isSpeakableChunk);
   }
 
   if (effectiveMode === CHUNKING_MODES.BALANCED) {
@@ -210,12 +276,12 @@ export function splitIntoChunks(rawText, { mode = CHUNKING_MODES.BALANCED, maxCh
       const sents = splitParagraphIntoSentences(para, resolvedMax);
       chunks.push(...packSentences(sents, resolvedMax));
     }
-    return chunks;
+    return chunks.filter(isSpeakableChunk);
   }
 
   // Default: 'sentence'
   for (const para of paragraphs) {
     chunks.push(...splitParagraphIntoSentences(para, resolvedMax));
   }
-  return chunks;
+  return chunks.filter(isSpeakableChunk);
 }

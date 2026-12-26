@@ -5,6 +5,7 @@ import {
   testProviderConnection,
   listProviderVoices,
   synthesizeWithProvider,
+  cancelProviderSynthesis,
   triggerVoiceboxHandoff,
 } from '../providers/index.js';
 
@@ -292,6 +293,12 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === MSG.KOKORO_CANCEL) {
+    cancelProviderSynthesis(message.payload?.clientId, message.payload?.token);
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === MSG.SYNTHESIZE) {
     (async () => {
       try {
@@ -315,7 +322,14 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         const result = await synthesizeWithProvider(provider, effectivePreset, message.payload.text, {
           onProgress,
+          clientId: message.payload?.clientId,
+          token: message.payload?.token,
         });
+
+        if (result?.cancelled) {
+          sendResponse({ ok: true, cancelled: true });
+          return;
+        }
 
         sendResponse({
           ok: true,

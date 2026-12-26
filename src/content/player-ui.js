@@ -559,6 +559,11 @@ export class FloatingPlayerUI {
     const isLoading = state.status === 'loading';
     this.els.wave.classList.toggle('active', isPlaying);
     this.els.btnPlay.innerHTML = isLoading ? ICONS.spinner : isPlaying ? ICONS.pause : ICONS.play;
+    this.els.btnPlay.title = isLoading
+      ? 'Pause (synthesizing…)'
+      : isPlaying
+        ? 'Pause'
+        : 'Play';
 
     const statusLabels = {
       idle: 'Idle',

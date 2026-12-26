@@ -1,5 +1,9 @@
 import { ext, arrayBufferToBase64 } from '../shared/browser-api.js';
-import { MSG } from '../shared/constants.js';
+import {
+  MSG,
+  KOKORO_LEADING_SILENCE_MS,
+  clampKokoroSpeed,
+} from '../shared/constants.js';
 import { encodeFloat32ToWavBlob, resolveKokoroDeviceAndDtype } from '../providers/kokoro-browser.js';
 
 let tts = null;
@@ -8,9 +12,33 @@ let loadingPromise = null;
 // ONNX Runtime Web throws "Session already started" if two generate() calls overlap
 // on the same InferenceSession (e.g. Chunk 0 + prefetched Chunk 1). Serialize all calls.
 let inferenceQueue = Promise.resolve();
+const latestTokenByClient = new Map();
 
-function enqueueInference(task) {
-  const next = inferenceQueue.then(task, task);
+function recordToken(clientId = 'default', token = null) {
+  if (typeof token !== 'number' || !Number.isFinite(token)) return;
+  const key = clientId || 'default';
+  const prev = latestTokenByClient.get(key) ?? -Infinity;
+  if (token > prev) {
+    latestTokenByClient.set(key, token);
+  }
+}
+
+function isSuperseded(clientId = 'default', token = null) {
+  if (typeof token !== 'number' || !Number.isFinite(token)) return false;
+  const key = clientId || 'default';
+  const latest = latestTokenByClient.get(key);
+  return typeof latest === 'number' && token < latest;
+}
+
+function enqueueInference(task, { clientId = 'default', token = null } = {}) {
+  recordToken(clientId, token);
+  const run = () => {
+    if (isSuperseded(clientId, token)) {
+      return { ok: true, cancelled: true };
+    }
+    return task();
+  };
+  const next = inferenceQueue.then(run, run);
   inferenceQueue = next.catch(() => {});
   return next;
 }
@@ -79,32 +107,63 @@ async function ensureModel({ modelId, dtype, device }) {
 ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || message.target !== 'offscreen') return false;
 
+  if (message.type === MSG.KOKORO_CANCEL) {
+    const { clientId = 'default', token = null } = message.payload || {};
+    const key = clientId || 'default';
+    const prev = latestTokenByClient.get(key) ?? 0;
+    const nextToken =
+      typeof token === 'number' && Number.isFinite(token) ? Math.max(prev, token) : prev + 1;
+    latestTokenByClient.set(key, nextToken);
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === MSG.KOKORO_SYNTHESIZE) {
-    enqueueInference(async () => {
-      const { text, voice, speed, modelId, dtype, device } = message.payload;
-      const instance = await ensureModel({
-        modelId: modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
-        dtype: dtype || 'q8',
-        device: device || 'auto',
-      });
+    const {
+      text,
+      voice,
+      speed,
+      modelId,
+      dtype,
+      device,
+      clientId = 'default',
+      token = null,
+    } = message.payload || {};
+    enqueueInference(
+      async () => {
+        if (isSuperseded(clientId, token)) {
+          return { ok: true, cancelled: true };
+        }
+        const instance = await ensureModel({
+          modelId: modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
+          dtype: dtype || 'q8',
+          device: device || 'auto',
+        });
+        if (isSuperseded(clientId, token)) {
+          return { ok: true, cancelled: true };
+        }
 
-      const audio = await instance.generate(text, {
-        voice: voice || 'af_heart',
-        speed: Number(speed) || 1.0,
-      });
+        const genSpeed = clampKokoroSpeed(speed);
+        const audio = await instance.generate(text, {
+          voice: voice || 'af_heart',
+          speed: genSpeed,
+        });
 
-      const blob =
-        audio?.audio && audio.audio.length > 0
-          ? encodeFloat32ToWavBlob(audio.audio, audio.sampling_rate || 24000)
-          : audio.toBlob();
+        const blob =
+          audio?.audio && audio.audio.length > 0
+            ? encodeFloat32ToWavBlob(audio.audio, audio.sampling_rate || 24000, KOKORO_LEADING_SILENCE_MS)
+            : audio.toBlob();
 
-      const buffer = await blob.arrayBuffer();
-      return {
-        ok: true,
-        audioBase64: arrayBufferToBase64(buffer),
-        mimeType: 'audio/wav',
-      };
-    })
+        const buffer = await blob.arrayBuffer();
+        return {
+          ok: true,
+          audioBase64: arrayBufferToBase64(buffer),
+          mimeType: 'audio/wav',
+          generatedSpeed: genSpeed,
+        };
+      },
+      { clientId, token }
+    )
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
     return true;
