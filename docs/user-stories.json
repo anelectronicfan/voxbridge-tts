@@ -16,20 +16,20 @@
       "title": "Reliable AI playback without unnecessary fallback, overlap crashes, or rapid-skip stalls",
       "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back unnecessarily, crashing on prefetch overlap, or stalling for 30-48s when I skip rapidly with Next/Prev.",
       "source": "Provided (DR-001–DR-009)",
-      "status": "in_progress",
-      "statusLabel": "Open · Rapid-Skip Stall (DR-009) & Chrome Check (DR-004)",
-      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "scripts/test.py"],
-      "acceptance": "Zero fallback/ONNX crashes verified across Firefox runs (DR-003/006/007/008/009). Remaining: supersede/cancel stale queued Kokoro jobs on rapid Next/Prev skipping (DR-009) and re-verify Chrome post-cache handoff (DR-004)."
+      "status": "verify",
+      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
+      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "src/background/index.js", "scripts/test.py"],
+      "acceptance": "Commit 67c65fe adds 150ms skip debounce + MSG.KOKORO_CANCEL per-tab token superseding so skipped chunks drop in 0ms; Chrome keep-alive + ONNX serialization also active. Ready for live rapid-skip (DR-009) and Chrome (DR-004) re-test."
     },
     {
       "id": "US-03",
       "title": "Capture Google Search AI Overview & AI Mode in Whole-Page reading",
       "story": "As a user reading Google Search results with Read Whole Page, I want the Google Search AI Overview / AI selection block to be captured completely—including clickable entity names—without breaking standard web articles.",
       "source": "Provided (DR-005–DR-008)",
-      "status": "in_progress",
-      "statusLabel": "Regression · Inline Entity Links Stripped (DR-008)",
+      "status": "verify",
+      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
       "relatedFiles": ["src/content/readability.js", "src/content/highlighter.js", "scripts/test.py"],
-      "acceptance": "Google AI Overview prose, headings, and inline [role='button'] entity names ('David Baszucki', 'Erik Cassel') are all preserved; right-hand citation rails and inline YouTube cards are skipped; verified on Firefox, Chrome & AI Mode."
+      "acceptance": "Commit 67c65fe adds isExcludedRoleButton() to preserve inline entity links ('David Baszucki', 'Erik Cassel') while skipping UI controls, inline YouTube cards, and right-hand citation rails. Ready for live re-test on Firefox, Chrome & AI Mode."
     },
     {
       "id": "US-04",
@@ -46,10 +46,10 @@
       "title": "Floating mini-player with flow controls, crisp 2x speed, and non-destructive highlighting",
       "story": "As a listener, I want to pause, skip, change speed (up to 2x without clipping starting syllables) or chunking flow, see a clickable transcript, and watch spoken sentences highlight without breaking the host page.",
       "source": "Inferred from codebase + DR-007 feedback",
-      "status": "in_progress",
-      "statusLabel": "Polish Open · 2x Onset Clipping (DR-007)",
-      "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/content/highlighter.js", "src/shared/text-processing.js"],
-      "acceptance": "Shadow DOM player stays visually isolated, CSS Custom Highlight API highlights full sentences, and 1.5x–2x playback preserves leading syllables cleanly without robotic artifacts."
+      "status": "verify",
+      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
+      "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/content/highlighter.js", "src/shared/text-processing.js"],
+      "acceptance": "Commit 67c65fe clamps Kokoro internal speed + adds leading silence padding and applies remaining speed via pitch-preserved playbackRate. Ready for live 2x listening check."
     },
     {
       "id": "US-06",
@@ -66,20 +66,20 @@
       "title": "Clean article reading order without sidebar captions, end-matter, or URL/citation noise",
       "story": "As a listener using Read Whole Page or Read Selection, I want clean body prose without Wikipedia captions/External Links, Google citation/YouTube cards, 4chan omitted-reply banners, punctuation-only chunks (>>), or 19-digit URLs spelled out.",
       "source": "Provided (DR-003, DR-007, DR-008, DR-009)",
-      "status": "in_progress",
-      "statusLabel": "Partial · YouTube Card, Wiki End-Matter & >>/URLs Open",
+      "status": "verify",
+      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
       "relatedFiles": ["src/content/readability.js", "src/shared/text-processing.js", "scripts/test.py"],
-      "acceptance": "Verified live: Wikipedia captions & Google right-hand citation rails skipped (DR-008), 4chan post headers/files stripped (DR-009). Remaining: strip live Google inline YouTube cards, stop Wikipedia at See also/External links, strip 4chan .summary, drop punctuation-only chunks (>>), normalize Unicode minus (−), and handle bare URLs gracefully."
+      "acceptance": "Commit 67c65fe adds structural YouTube card filtering, Wikipedia end-matter cutoff (See also/External links), 4chan .summary stripping, URL masking + 'link to <host>' formatting, >>-chunk filtering, and Unicode minus/vs./~ normalization. Ready for live check."
     },
     {
       "id": "US-08",
       "title": "Instant pause during synthesis, silent paused jumps & accurate full-sentence highlights",
       "story": "As a listener controlling playback at 1x–2x speed, I want Play/Pause to pause/cancel immediately even while Synthesizing, jumping while paused not to flash Synthesizing, and highlights to cover the full sentence including leading bold/link markup.",
       "source": "Provided (DR-005, DR-006, DR-007, DR-008)",
-      "status": "in_progress",
-      "statusLabel": "Open · Pause, Paused-Jump & Span Highlighting",
-      "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/content/highlighter.js"],
-      "acceptance": "Clicking Play/Pause while Synthesizing pauses immediately; jumping chunks while paused updates highlight cleanly without synthesizing; sentences starting with <b>/<a> or containing styled spans/em-dashes highlight completely."
+      "status": "verify",
+      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
+      "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/content/highlighter.js", "scripts/test.py"],
+      "acceptance": "Commit 67c65fe enables Pause during loading, silent paused transcript jumps, and normalized alphanumeric projection + fixed range offsets in PageHighlighter. Ready for live check."
     },
     {
       "id": "US-09",
@@ -96,10 +96,10 @@
       "title": "Read all visible threads on 4chan board index pages (not just the first thread)",
       "story": "As a user running Read Whole Page on a 4chan board index page (non-catalog, non-single-thread view), I want VoxBridge to read across all displayed threads on the page (without omitted-reply banners) rather than stopping at the end of the first thread.",
       "source": "Provided (live smoke test & DR-009)",
-      "status": "in_progress",
-      "statusLabel": "Open · Confirmed in DR-009",
+      "status": "verify",
+      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
       "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
-      "acceptance": "On 4chan board index pages with multiple .thread containers inside form#delform > .board, Read Whole Page selects .board (reading all displayed threads) and excludes .summary omitted-reply UI chrome."
+      "acceptance": "Commit 67c65fe selects .board when multiple .thread blocks exist inside form#delform and strips .summary banners. Covered by automated fixture; ready for live 4chan /a/ re-test."
     }
   ]
 }

@@ -61,7 +61,7 @@ FILE_META = {
     "scripts/build.py": (None, "Zero-dependency Python bundler that compiles src/ into dist/chrome/, dist/firefox/, .zip, and .xpi packages."),
     "scripts/fetch-kokoro-runtime.py": ("offscreen", "One-time downloader that fetches kokoro.mjs and ONNX Runtime WASM binaries into src/vendor/kokoro/ for MV3 compliance."),
     "scripts/record-snapshot.py": (None, "Git post-commit snapshot recorder that archives empirical codebase state and diffs automatically on every commit."),
-    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family automated regression runner (113 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
+    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family automated regression runner (173 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
     "README.md": (None, "Install, build, and local server connection instructions."),
     ".gitignore": (None, "Keeps generated dist/ builds, large downloaded Kokoro binaries, and local .snapshots/ out of Git history."),
     "docs/user-stories.json": (None, "Structured list of user stories (provided & inferred), statuses, related files, and acceptance criteria tracked across chats."),
@@ -310,35 +310,27 @@ def build_issues(git_info: dict) -> list:
     issues = [
         {
             "category": "verify",
-            "badge": "CRITICAL · DR-008",
-            "badgeClass": "status-issue",
-            "title": "Google AI Overview drops clickable inline entity names ('David Baszucki', 'Erik Cassel')",
-            "file": "src/content/readability.js",
-            "detail": "Skipping all short [role='button'] elements snipped inline entity links inside AI Overview sentences (also breaking highlighting on that chunk). Restrict [role='button'] exclusion to actual UI controls.",
-        },
-        {
-            "category": "verify",
-            "badge": "Open · High (DR-009)",
-            "badgeClass": "status-issue",
-            "title": "32–48s Synthesizing stall after rapid Next/Prev skipping on Kokoro-82M",
-            "file": "src/content/audio-queue.js · src/providers/kokoro-browser.js",
-            "detail": "Rapid Next clicks pile superseded chunks into the serialized ONNX queue. Tag/supersede queued jobs and debounce rapid skips so skipped chunks drop in 0ms.",
-        },
-        {
-            "category": "verify",
-            "badge": "Open · High (DR-007)",
-            "badgeClass": "status-issue",
-            "title": "Severe 2x leading-onset audio clipping & unclickable Pause while Synthesizing",
-            "file": "src/content/audio-queue.js · src/providers/kokoro-browser.js",
-            "detail": "At 2x speed, Kokoro-82M drops initial syllables ('DevEx' -> 'Vex'), and togglePlayPause() ignores clicks while status === 'loading'.",
-        },
-        {
-            "category": "verify",
-            "badge": "Open · High (DR-008/009)",
+            "badge": "Fix Built · Needs Live Test",
             "badgeClass": "status-verify",
-            "title": "Live extraction leaks: Google inline YouTube card, Wiki External Links & 4chan multi-thread/.summary",
+            "title": "Google AI Overview inline entity links, live YouTube cards & Wikipedia/4chan cleanup (DR-008, DR-009)",
             "file": "src/content/readability.js · src/shared/text-processing.js",
-            "detail": "Live Firefox Google YouTube embed wasn't wrapped in <video-voyager>; Wikipedia extracted 29 External Links chunks; 4chan board index stopped after Thread 1 & read .summary; Read Selection hit >> chunk & 19-digit URLs.",
+            "detail": "Fixed in 67c65fe: preserves inline [role='button'] entity names ('David Baszucki'), filters live YouTube embeds, stops Wikipedia at See also/External links, reads all 4chan board-index threads without .summary, formats bare URLs & Unicode minus (−).",
+        },
+        {
+            "category": "verify",
+            "badge": "Fix Built · Needs Live Test",
+            "badgeClass": "status-verify",
+            "title": "Kokoro 2x onset clipping, rapid-skip 48s stall & Pause while Synthesizing (DR-007, DR-009)",
+            "file": "src/content/audio-queue.js · kokoro-browser.js · offscreen.js",
+            "detail": "Fixed in 67c65fe: clamped Kokoro speed + silence pad + pitch-preserved playbackRate, 150ms skip debounce + MSG.KOKORO_CANCEL token superseding, instant Pause during loading, and silent paused jumps.",
+        },
+        {
+            "category": "verify",
+            "badge": "Fix Built · Needs Live Test",
+            "badgeClass": "status-verify",
+            "title": "Full-span highlighting across bold/link starts & styled Google spans (DR-006, DR-007, DR-008)",
+            "file": "src/content/highlighter.js",
+            "detail": "Fixed in 67c65fe: normalized alphanumeric projection, fixed start/end range offsets, and immediate highlight clearing on skip.",
         },
         {
             "category": "verify",
@@ -346,7 +338,7 @@ def build_issues(git_info: dict) -> list:
             "badgeClass": "status-verify",
             "title": "Chrome mid-session fallback after initial WebGPU model cache (DR-004)",
             "file": "src/providers/kokoro-browser.js · src/offscreen/offscreen.js",
-            "detail": "Ready for a quick Chrome re-test after commit 234bdc9 added Chrome keep-alive + ONNX serialization.",
+            "detail": "Ready for a quick Chrome re-test with Chrome keep-alive, ONNX serialization, and token cancellation all active.",
         },
         {
             "category": "resolved",
@@ -354,7 +346,7 @@ def build_issues(git_info: dict) -> list:
             "badgeClass": "status-done",
             "title": "Wikipedia captions, Google right-hand citation Markdown & 4chan Thread 1 metadata stripped",
             "file": "src/content/readability.js",
-            "detail": "Live Firefox smoke test on edb9338 confirmed Wikipedia diagram captions/Contents, Google right-hand citation Markdown tables, and 4chan Anonymous/File/No./>> headers are cleanly gone.",
+            "detail": "Live Firefox smoke test confirmed Wikipedia diagram captions/Contents, Google right-hand citation Markdown tables, and 4chan Anonymous/File/No./>> headers are cleanly gone.",
         },
         {
             "category": "resolved",
@@ -381,29 +373,19 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Permanent automated test suite & 16-site-family matrix added (US-09 Phase 1)",
+            "title": "Automated test suite expanded to 173 assertions (US-09 Phase 1 + Fix Sprint)",
             "file": "scripts/test.py",
-            "detail": "Zero-dependency runner (113 JS assertions across 16 major site-family DOM fixtures + manifest, WASM, archive & syntax checks) runs in ~2 seconds via `python3 scripts/test.py`.",
+            "detail": "Zero-dependency runner (173 JS assertions across 16 site-family fixtures + Kokoro/Queue/Highlighter regressions + manifest/WASM/syntax checks) runs in ~2 seconds.",
         })
 
-    issues.extend([
-        {
-            "category": "watch",
-            "badge": "Polish · Medium (DR-008)",
-            "badgeClass": "status-watch",
-            "title": "Leading/trailing partial highlight cutoffs & Unicode minus (−) / symbol speech",
-            "file": "src/content/highlighter.js · src/shared/text-processing.js",
-            "detail": "Wikipedia sentences starting with <b> (Chunks 2, 4, 9) and styled Google spans truncate highlights; Unicode minus (−) silently dropped in speech.",
-        },
-        {
-            "category": "watch",
-            "badge": "Architecture Note",
-            "badgeClass": "status-watch",
-            "title": "Browser PDF support differs sharply between Firefox and Chrome (US-09 Phase 2)",
-            "file": "src/content/readability.js",
-            "detail": "Web-hosted PDF.js works now; direct built-in Firefox/Chrome PDF tabs block content scripts and will need an extension-hosted PDF.js viewer page.",
-        },
-    ])
+    issues.append({
+        "category": "watch",
+        "badge": "Architecture Note",
+        "badgeClass": "status-watch",
+        "title": "Browser PDF support differs sharply between Firefox and Chrome (US-09 Phase 2)",
+        "file": "src/content/readability.js",
+        "detail": "Web-hosted PDF.js works now; direct built-in Firefox/Chrome PDF tabs block content scripts and will need an extension-hosted PDF.js viewer page.",
+    })
     return issues
 
 
@@ -623,8 +605,8 @@ def main():
             "authoredFiles": scan["authoredFiles"],
             "providers": 6,
             "packageSize": scan["packageSize"],
-            "testsLabel": "113 / 113 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
-            "focusLabel": "Fix Sprint: DR-007/008/009 bugs",
+            "testsLabel": "173 / 173 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
+            "focusLabel": "67c65fe built · Ready for live re-test",
         },
         "diff": diff,
         "segments": segments,
