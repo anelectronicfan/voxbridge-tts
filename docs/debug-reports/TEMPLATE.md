@@ -29,6 +29,9 @@ summary: "One-sentence plain-English summary of what happened in this test run."
 ## Transcript / Notice Text Captured
 > Paste any player notice banner, error message, or first/last transcript snippet seen in the recording.
 
+## Spoken Commentary & Feedback
+> If the recording includes microphone or voice-chat audio (e.g., user commentary or Discord feedback), summarize or quote key observations, reactions, and feature requests with timestamps (`MM:SS`). Write `None (no voice commentary captured)` if only TTS/silent audio is present.
+
 ## Signals & Likely Area
 - **Suspected area:** e.g., `src/content/readability.js` (DOM extraction) / `src/content/audio-queue.js` (playback)
 - **Follow-up action:** ...
