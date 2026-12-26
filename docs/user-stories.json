@@ -90,6 +90,16 @@
       "statusLabel": "Phase 1 Done (16 Site Fixtures · 113/113 Tests)",
       "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
       "acceptance": "Phase 1 complete: 16 automated DOM fixtures across all 5 site families (Google, Bing, DDG, Yahoo, Wikipedia, Fandom, Docusaurus, Sphinx, New/Old Reddit, 4chan, HN, AO3, Substack, Medium, PDF.js) pass in scripts/test.py. Remaining: Phase 2 (Chrome PDF strategy) & Phase 3 (live smoke checks)."
+    },
+    {
+      "id": "US-10",
+      "title": "Read all visible threads on 4chan board index pages (not just the first thread)",
+      "story": "As a user running Read Whole Page on a 4chan board index page (non-catalog, non-single-thread view), I want VoxBridge to read across all displayed threads on the page rather than stopping at the end of the first thread.",
+      "source": "Provided (live smoke test)",
+      "status": "in_progress",
+      "statusLabel": "Logged · From Live Smoke Test",
+      "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
+      "acceptance": "On 4chan board index pages with multiple .thread containers inside form#delform > .board, Read Whole Page selects .board (reading all displayed threads) rather than locking onto only the first .thread via querySelector('.thread')."
     }
   ]
 }
