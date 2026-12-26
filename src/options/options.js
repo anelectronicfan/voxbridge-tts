@@ -1,0 +1,537 @@
+import { sendRuntimeMessage, requestHostPermission } from '../shared/browser-api.js';
+import {
+  MSG,
+  PROVIDER_TYPES,
+  PROVIDER_TYPE_LABELS,
+  PLAYBACK_MODES,
+  CHUNKING_MODES,
+  CHUNKING_MODE_LABELS,
+  CHUNKING_DEFAULT_CHARS,
+  createDefaultConfig,
+} from '../shared/constants.js';
+
+let config = null;
+const toastEl = document.getElementById('save-toast');
+
+function showToast(text, isErr = false) {
+  toastEl.textContent = text;
+  toastEl.className = `toast show${isErr ? ' err' : ''}`;
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => {
+    toastEl.className = 'toast';
+  }, 2600);
+}
+
+function uid(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+async function persist(message = 'Saved') {
+  const res = await sendRuntimeMessage({ type: MSG.SAVE_CONFIG, config });
+  if (res?.ok) {
+    config = res.config;
+    renderAll();
+    showToast(message);
+  } else {
+    showToast(res?.error || 'Failed to save', true);
+  }
+}
+
+// Tabs
+document.querySelectorAll('.tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(`tab-${btn.dataset.tab}`)?.classList.add('active');
+  });
+});
+
+// ======================== PRESETS ========================
+const presetsList = document.getElementById('presets-list');
+const presetEditor = document.getElementById('preset-editor');
+const presetEditorTitle = document.getElementById('preset-editor-title');
+const presetForm = document.getElementById('preset-form');
+const pfId = document.getElementById('pf-id');
+const pfName = document.getElementById('pf-name');
+const pfProvider = document.getElementById('pf-provider');
+const pfVoice = document.getElementById('pf-voice');
+const pfVoiceDatalist = document.getElementById('pf-voice-datalist');
+const pfVoiceHint = document.getElementById('pf-voice-hint');
+const pfModel = document.getElementById('pf-model');
+const pfSpeed = document.getElementById('pf-speed');
+const pfSpeedVal = document.getElementById('pf-speed-val');
+const pfPlaybackWrap = document.getElementById('pf-playback-wrap');
+const pfPlayback = document.getElementById('pf-playback');
+const pfChunkMode = document.getElementById('pf-chunk-mode');
+const pfChunkChars = document.getElementById('pf-chunk-chars');
+const pfPrefetch = document.getElementById('pf-prefetch');
+
+pfSpeed.addEventListener('input', () => {
+  pfSpeedVal.textContent = Number(pfSpeed.value).toFixed(2).replace(/\.00$/, '.0');
+});
+
+pfProvider.addEventListener('change', () => {
+  const prov = config.providers.find((p) => p.id === pfProvider.value);
+  updatePresetPlaybackVisibility(prov);
+  if (prov?.defaultModel && !pfModel.value) {
+    pfModel.value = prov.defaultModel;
+  }
+});
+
+function updatePresetPlaybackVisibility(provider) {
+  const isVoicebox = provider?.type === PROVIDER_TYPES.VOICEBOX;
+  pfPlaybackWrap.classList.toggle('hidden', !isVoicebox);
+  if (!isVoicebox) {
+    pfPlayback.value = PLAYBACK_MODES.BROWSER;
+  }
+}
+
+function renderPresets() {
+  presetsList.innerHTML = '';
+  for (const preset of config.presets) {
+    const provider = config.providers.find((p) => p.id === preset.providerId);
+    const isDefault = preset.id === config.defaultPresetId;
+    const chunkLabel =
+      preset.chunkingMode && preset.chunkingMode !== CHUNKING_MODES.INHERIT
+        ? CHUNKING_MODE_LABELS[preset.chunkingMode] || preset.chunkingMode
+        : `Flow: Global (${config.settings?.chunkingMode || 'balanced'})`;
+
+    const card = document.createElement('div');
+    card.className = `item-card${isDefault ? ' is-default' : ''}`;
+    card.innerHTML = `
+      <div class="item-head">
+        <div>
+          <div class="item-title">${escapeHtml(preset.name)}</div>
+          <div class="item-sub">${escapeHtml(provider ? provider.name : 'Missing provider')}${preset.voice ? ` · Voice: ${escapeHtml(preset.voice)}` : ''}</div>
+        </div>
+      </div>
+      <div class="badges">
+        ${isDefault ? '<span class="badge primary">★ Default</span>' : ''}
+        <span class="badge">${Number(preset.speed || 1).toFixed(2).replace(/\.00$/, '.0')}x</span>
+        <span class="badge">${escapeHtml(chunkLabel)}</span>
+        ${preset.playbackMode === PLAYBACK_MODES.VOICEBOX_HANDOFF ? '<span class="badge handoff">Desktop Hand-off</span>' : ''}
+      </div>
+      <div class="card-actions">
+        ${!isDefault ? `<button class="btn btn-sm btn-secondary" data-action="default" data-id="${preset.id}">Set Default</button>` : ''}
+        <button class="btn btn-sm btn-secondary" data-action="edit" data-id="${preset.id}">Edit</button>
+        <button class="btn btn-sm btn-secondary" data-action="dup" data-id="${preset.id}">Duplicate</button>
+        ${config.presets.length > 1 ? `<button class="btn btn-sm btn-danger" data-action="delete" data-id="${preset.id}">Delete</button>` : ''}
+      </div>
+    `;
+    presetsList.appendChild(card);
+  }
+}
+
+presetsList.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const action = btn.dataset.action;
+
+  if (action === 'default') {
+    config.defaultPresetId = id;
+    await persist('Default preset updated');
+  } else if (action === 'edit') {
+    const preset = config.presets.find((p) => p.id === id);
+    if (preset) openPresetEditor(preset);
+  } else if (action === 'dup') {
+    const src = config.presets.find((p) => p.id === id);
+    if (src) {
+      const copy = { ...src, id: uid('preset'), name: `${src.name} (Copy)` };
+      config.presets.push(copy);
+      await persist('Preset duplicated');
+    }
+  } else if (action === 'delete') {
+    config.presets = config.presets.filter((p) => p.id !== id);
+    if (config.defaultPresetId === id && config.presets.length > 0) {
+      config.defaultPresetId = config.presets[0].id;
+    }
+    await persist('Preset deleted');
+  }
+});
+
+function openPresetEditor(preset = null) {
+  pfProvider.innerHTML = '';
+  for (const prov of config.providers) {
+    const opt = document.createElement('option');
+    opt.value = prov.id;
+    opt.textContent = `${prov.name} (${PROVIDER_TYPE_LABELS[prov.type] || prov.type})`;
+    pfProvider.appendChild(opt);
+  }
+
+  presetEditorTitle.textContent = preset ? `Edit Preset: ${preset.name}` : 'Create New Preset';
+  pfId.value = preset?.id || '';
+  pfName.value = preset?.name || '';
+  pfProvider.value = preset?.providerId || config.providers[0]?.id || '';
+  pfVoice.value = preset?.voice || '';
+  pfModel.value = preset?.model || '';
+  pfSpeed.value = String(preset?.speed ?? 1.0);
+  pfSpeedVal.textContent = Number(pfSpeed.value).toFixed(2).replace(/\.00$/, '.0');
+  pfPlayback.value = preset?.playbackMode || PLAYBACK_MODES.BROWSER;
+  pfChunkMode.value = preset?.chunkingMode || CHUNKING_MODES.INHERIT;
+  pfChunkChars.value = preset?.chunkMaxChars ? String(preset.chunkMaxChars) : '';
+  pfPrefetch.value =
+    preset?.prefetchCount !== null && preset?.prefetchCount !== undefined && preset?.prefetchCount !== ''
+      ? String(preset.prefetchCount)
+      : '';
+  pfVoiceDatalist.innerHTML = '';
+  pfVoiceHint.textContent = 'Type a voice ID or click Fetch Voices to pull profiles from your provider.';
+
+  const prov = config.providers.find((p) => p.id === pfProvider.value);
+  updatePresetPlaybackVisibility(prov);
+
+  presetEditor.classList.remove('hidden');
+  presetEditor.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+document.getElementById('btn-new-preset').addEventListener('click', () => openPresetEditor(null));
+document.getElementById('btn-close-preset-editor').addEventListener('click', () => {
+  presetEditor.classList.add('hidden');
+});
+
+document.getElementById('btn-fetch-voices').addEventListener('click', async () => {
+  const prov = config.providers.find((p) => p.id === pfProvider.value);
+  if (!prov) return;
+
+  pfVoiceHint.textContent = `Fetching voices from ${prov.name}…`;
+  pfVoiceDatalist.innerHTML = '';
+
+  let voices = [];
+  if (prov.type === PROVIDER_TYPES.WEB_SPEECH) {
+    voices = (window.speechSynthesis?.getVoices() || []).map((v) => ({
+      id: v.name,
+      name: `${v.name} (${v.lang})`,
+    }));
+  } else {
+    if (prov.baseUrl) await requestHostPermission(prov.baseUrl);
+    const res = await sendRuntimeMessage({ type: MSG.LIST_VOICES, provider: prov });
+    voices = res?.voices || [];
+  }
+
+  for (const v of voices) {
+    const opt = document.createElement('option');
+    opt.value = v.id;
+    opt.label = v.name;
+    pfVoiceDatalist.appendChild(opt);
+  }
+
+  if (voices.length > 0) {
+    pfVoiceHint.textContent = `Loaded ${voices.length} voice(s). Click inside the Voice box to pick one.`;
+    if (!pfVoice.value) pfVoice.value = voices[0].id;
+  } else {
+    pfVoiceHint.textContent = 'No voices returned (server may be offline or does not expose a voices endpoint). You can still type a voice ID manually.';
+  }
+});
+
+presetForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = pfId.value || uid('preset');
+  const nextPreset = {
+    id,
+    name: pfName.value.trim() || 'Untitled Preset',
+    providerId: pfProvider.value,
+    voice: pfVoice.value.trim(),
+    model: pfModel.value.trim(),
+    speed: Number(pfSpeed.value) || 1.0,
+    playbackMode: pfPlayback.value || PLAYBACK_MODES.BROWSER,
+    chunkingMode: pfChunkMode.value || CHUNKING_MODES.INHERIT,
+    chunkMaxChars: pfChunkChars.value ? Number(pfChunkChars.value) : null,
+    prefetchCount: pfPrefetch.value !== '' ? Number(pfPrefetch.value) : null,
+    extraParams: {},
+  };
+
+  const idx = config.presets.findIndex((p) => p.id === id);
+  if (idx >= 0) config.presets[idx] = nextPreset;
+  else config.presets.push(nextPreset);
+
+  presetEditor.classList.add('hidden');
+  await persist('Preset saved & context menu updated');
+});
+
+// ======================== PROVIDERS ========================
+const providersList = document.getElementById('providers-list');
+const providerEditor = document.getElementById('provider-editor');
+const providerEditorTitle = document.getElementById('provider-editor-title');
+const providerForm = document.getElementById('provider-form');
+const prId = document.getElementById('pr-id');
+const prName = document.getElementById('pr-name');
+const prType = document.getElementById('pr-type');
+const prBaseUrl = document.getElementById('pr-base-url');
+const prApiKey = document.getElementById('pr-api-key');
+const prDefaultModel = document.getElementById('pr-default-model');
+const prLanguage = document.getElementById('pr-language');
+const prVbOpenai = document.getElementById('pr-vb-openai');
+const prResponseFormat = document.getElementById('pr-response-format');
+const prElFormat = document.getElementById('pr-el-format');
+const prKokoroModel = document.getElementById('pr-kokoro-model');
+const prKokoroDtype = document.getElementById('pr-kokoro-dtype');
+const prKokoroDevice = document.getElementById('pr-kokoro-device');
+const prCustomMethod = document.getElementById('pr-custom-method');
+const prCustomRespMode = document.getElementById('pr-custom-resp-mode');
+const prCustomRespPath = document.getElementById('pr-custom-resp-path');
+const prCustomHeaders = document.getElementById('pr-custom-headers');
+const prCustomBody = document.getElementById('pr-custom-body');
+const prTestResult = document.getElementById('pr-test-result');
+
+function syncProviderTypeFields(type) {
+  providerForm.querySelectorAll('[data-for]').forEach((el) => {
+    const allowed = el.dataset.for.split(/\s+/);
+    el.classList.toggle('hidden', !allowed.includes(type));
+  });
+
+  if (type === PROVIDER_TYPES.VOICEBOX && !prBaseUrl.value) {
+    prBaseUrl.value = 'http://127.0.0.1:17493';
+  } else if (type === PROVIDER_TYPES.OPENAI_COMPAT && !prBaseUrl.value) {
+    prBaseUrl.value = 'http://127.0.0.1:8880/v1';
+  } else if (type === PROVIDER_TYPES.ELEVENLABS && !prBaseUrl.value) {
+    prBaseUrl.value = 'https://api.elevenlabs.io/v1';
+  }
+}
+
+prType.addEventListener('change', () => syncProviderTypeFields(prType.value));
+
+function collectProviderFromForm() {
+  return {
+    id: prId.value || uid('prov'),
+    name: prName.value.trim() || PROVIDER_TYPE_LABELS[prType.value] || 'Provider',
+    type: prType.value,
+    baseUrl: prBaseUrl.value.trim(),
+    apiKey: prApiKey.value,
+    defaultModel: prDefaultModel.value.trim(),
+    language: prLanguage.value.trim() || 'en',
+    useOpenAICompat: prVbOpenai.checked,
+    responseFormat: prResponseFormat.value || 'mp3',
+    outputFormat: prElFormat.value || 'mp3_44100_128',
+    modelId: prKokoroModel.value.trim() || 'onnx-community/Kokoro-82M-v1.0-ONNX',
+    dtype: prKokoroDtype.value || 'q8',
+    device: prKokoroDevice.value || 'auto',
+    method: prCustomMethod.value || 'POST',
+    responseMode: prCustomRespMode.value || 'binary',
+    responsePath: prCustomRespPath.value.trim(),
+    headersJson: prCustomHeaders.value.trim(),
+    bodyTemplate: prCustomBody.value.trim(),
+  };
+}
+
+function renderProviders() {
+  providersList.innerHTML = '';
+  for (const prov of config.providers) {
+    const card = document.createElement('div');
+    card.className = 'item-card';
+    const subText =
+      prov.type === PROVIDER_TYPES.KOKORO_BROWSER
+        ? `${prov.modelId || 'Kokoro-82M'} (${prov.dtype || 'q8'} · ${prov.device || 'auto'})`
+        : prov.type === PROVIDER_TYPES.WEB_SPEECH
+          ? 'Built-in browser SpeechSynthesis'
+          : prov.baseUrl || 'No URL configured';
+
+    card.innerHTML = `
+      <div class="item-head">
+        <div>
+          <div class="item-title">${escapeHtml(prov.name)}</div>
+          <div class="item-sub">${escapeHtml(subText)}</div>
+        </div>
+      </div>
+      <div class="badges">
+        <span class="badge primary">${escapeHtml(PROVIDER_TYPE_LABELS[prov.type] || prov.type)}</span>
+        ${prov.defaultModel ? `<span class="badge">${escapeHtml(prov.defaultModel)}</span>` : ''}
+      </div>
+      <div class="item-sub" id="card-test-${prov.id}"></div>
+      <div class="card-actions">
+        <button class="btn btn-sm btn-secondary" data-paction="test" data-id="${prov.id}">Test</button>
+        <button class="btn btn-sm btn-secondary" data-paction="edit" data-id="${prov.id}">Edit</button>
+        ${config.providers.length > 1 ? `<button class="btn btn-sm btn-danger" data-paction="delete" data-id="${prov.id}">Delete</button>` : ''}
+      </div>
+    `;
+    providersList.appendChild(card);
+  }
+}
+
+providersList.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-paction]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const action = btn.dataset.paction;
+  const prov = config.providers.find((p) => p.id === id);
+  if (!prov) return;
+
+  if (action === 'test') {
+    const out = document.getElementById(`card-test-${prov.id}`);
+    if (out) out.textContent = 'Testing connection…';
+    if (prov.baseUrl) await requestHostPermission(prov.baseUrl);
+    const res = await sendRuntimeMessage({ type: MSG.TEST_PROVIDER, provider: prov });
+    if (out) {
+      out.textContent = `${res?.ok ? '✓ ' : '✗ '}${res?.message || ''}`;
+      out.style.color = res?.ok ? '#22c55e' : '#f87171';
+    }
+  } else if (action === 'edit') {
+    openProviderEditor(prov);
+  } else if (action === 'delete') {
+    const inUse = config.presets.some((pr) => pr.providerId === id);
+    if (inUse) {
+      showToast('Reassign presets using this provider before deleting.', true);
+      return;
+    }
+    config.providers = config.providers.filter((p) => p.id !== id);
+    await persist('Provider deleted');
+  }
+});
+
+function openProviderEditor(prov = null) {
+  providerEditorTitle.textContent = prov ? `Edit Provider: ${prov.name}` : 'Add TTS Provider';
+  prId.value = prov?.id || '';
+  prName.value = prov?.name || '';
+  prType.value = prov?.type || PROVIDER_TYPES.OPENAI_COMPAT;
+  prBaseUrl.value = prov?.baseUrl || '';
+  prApiKey.value = prov?.apiKey || '';
+  prDefaultModel.value = prov?.defaultModel || '';
+  prLanguage.value = prov?.language || 'en';
+  prVbOpenai.checked = Boolean(prov?.useOpenAICompat);
+  prResponseFormat.value = prov?.responseFormat || 'mp3';
+  prElFormat.value = prov?.outputFormat || 'mp3_44100_128';
+  prKokoroModel.value = prov?.modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX';
+  prKokoroDtype.value = prov?.dtype || 'q8';
+  prKokoroDevice.value = prov?.device || 'auto';
+  prCustomMethod.value = prov?.method || 'POST';
+  prCustomRespMode.value = prov?.responseMode || 'binary';
+  prCustomRespPath.value = prov?.responsePath || '';
+  prCustomHeaders.value = prov?.headersJson || '';
+  prCustomBody.value = prov?.bodyTemplate || '';
+  prTestResult.className = 'test-result full-span hidden';
+
+  syncProviderTypeFields(prType.value);
+  providerEditor.classList.remove('hidden');
+  providerEditor.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+document.getElementById('btn-new-provider').addEventListener('click', () => openProviderEditor(null));
+document.getElementById('btn-close-provider-editor').addEventListener('click', () => {
+  providerEditor.classList.add('hidden');
+});
+
+document.getElementById('btn-test-provider-form').addEventListener('click', async () => {
+  const prov = collectProviderFromForm();
+  prTestResult.className = 'test-result full-span';
+  prTestResult.textContent = 'Testing connection…';
+
+  if (prov.baseUrl) {
+    await requestHostPermission(prov.baseUrl);
+  }
+  const res = await sendRuntimeMessage({ type: MSG.TEST_PROVIDER, provider: prov });
+  prTestResult.className = `test-result full-span ${res?.ok ? 'ok' : 'err'}`;
+  prTestResult.textContent = `${res?.ok ? '✓ ' : '✗ '}${res?.message || 'Test completed'}`;
+});
+
+providerForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const nextProv = collectProviderFromForm();
+  if (nextProv.baseUrl) {
+    await requestHostPermission(nextProv.baseUrl);
+  }
+  const idx = config.providers.findIndex((p) => p.id === nextProv.id);
+  if (idx >= 0) config.providers[idx] = nextProv;
+  else config.providers.push(nextProv);
+
+  providerEditor.classList.add('hidden');
+  await persist('Provider saved');
+});
+
+// ======================== GENERAL SETTINGS ========================
+const generalForm = document.getElementById('general-form');
+const gsChunkMode = document.getElementById('gs-chunk-mode');
+const gsChunkChars = document.getElementById('gs-chunk-chars');
+const gsPrefetch = document.getElementById('gs-prefetch');
+const gsCorner = document.getElementById('gs-corner');
+const gsTheme = document.getElementById('gs-theme');
+const gsFallback = document.getElementById('gs-fallback');
+const gsHighlight = document.getElementById('gs-highlight');
+
+gsChunkMode.addEventListener('change', () => {
+  const recommended = CHUNKING_DEFAULT_CHARS[gsChunkMode.value];
+  if (recommended) gsChunkChars.value = String(recommended);
+});
+
+function renderGeneral() {
+  const s = config.settings || {};
+  gsChunkMode.value = s.chunkingMode || CHUNKING_MODES.BALANCED;
+  gsChunkChars.value = String(s.chunkMaxChars || CHUNKING_DEFAULT_CHARS[gsChunkMode.value] || 650);
+  gsPrefetch.value = String(s.prefetchCount ?? 2);
+  gsCorner.value = s.playerCorner || 'bottom-right';
+  gsTheme.value = s.theme || 'auto';
+  gsFallback.checked = s.autoFallbackToWebSpeech !== false;
+  gsHighlight.checked = s.highlightSpoken !== false;
+}
+
+generalForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  config.settings = {
+    ...config.settings,
+    chunkingMode: gsChunkMode.value,
+    chunkMaxChars: Math.max(80, Number(gsChunkChars.value) || 650),
+    prefetchCount: Math.max(0, Math.min(4, Number(gsPrefetch.value) || 0)),
+    playerCorner: gsCorner.value,
+    theme: gsTheme.value,
+    autoFallbackToWebSpeech: gsFallback.checked,
+    highlightSpoken: gsHighlight.checked,
+  };
+  await persist('General settings saved');
+});
+
+// Export / Import / Reset
+document.getElementById('btn-export').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'voxbridge-config.json';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+document.getElementById('input-import').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!Array.isArray(parsed.providers) || !Array.isArray(parsed.presets)) {
+      throw new Error('Invalid VoxBridge config JSON.');
+    }
+    config = parsed;
+    await persist('Configuration imported');
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    e.target.value = '';
+  }
+});
+
+document.getElementById('btn-reset').addEventListener('click', async () => {
+  if (!confirm('Reset all VoxBridge providers, presets, and settings to defaults?')) return;
+  config = createDefaultConfig();
+  await persist('Reset to defaults');
+});
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderAll() {
+  renderPresets();
+  renderProviders();
+  renderGeneral();
+}
+
+async function init() {
+  const res = await sendRuntimeMessage({ type: MSG.GET_CONFIG });
+  if (res?.ok && res.config) {
+    config = res.config;
+    renderAll();
+  }
+}
+
+init();

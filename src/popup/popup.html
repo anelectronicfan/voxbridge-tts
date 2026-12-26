@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VoxBridge TTS</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <div class="popup">
+      <header class="header">
+        <div class="brand">
+          <img src="../icons/icon-32.png" alt="VoxBridge" class="logo" />
+          <div>
+            <h1>VoxBridge</h1>
+            <p class="subtitle">Local &amp; AI Text-to-Speech</p>
+          </div>
+        </div>
+        <button id="btn-open-options" class="icon-btn" title="Open Providers & Presets Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </header>
+
+      <section class="card">
+        <label class="label" for="preset-select">Active Default Preset</label>
+        <select id="preset-select" class="select"></select>
+        <div class="provider-meta">
+          <span id="provider-dot" class="dot"></span>
+          <span id="provider-status" class="status-text">Checking provider…</span>
+          <button id="btn-test" class="link-btn">Test</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <label class="label" for="chunk-select">Default Narration Flow</label>
+        <select id="chunk-select" class="select">
+          <option value="sentence">Sentence — Fastest start (lists / skimming)</option>
+          <option value="balanced">Multi-sentence — Balanced speed &amp; flow</option>
+          <option value="paragraph">Paragraph — Smooth story / article flow</option>
+          <option value="full">Whole text — Single cohesive pass</option>
+        </select>
+      </section>
+
+      <section class="actions">
+        <button id="btn-read-selection" class="btn btn-primary">Read Highlighted Text</button>
+        <div class="actions-row">
+          <button id="btn-read-page" class="btn btn-secondary">Read Whole Page</button>
+          <button id="btn-stop" class="btn btn-danger">Stop</button>
+        </div>
+      </section>
+
+      <div id="feedback" class="feedback"></div>
+
+      <footer class="footer">
+        <span>Tip: Right-click selected text on any page to pick a preset.</span>
+      </footer>
+    </div>
+    <script type="module" src="./popup.js"></script>
+  </body>
+</html>

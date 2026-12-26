@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VoxBridge — Providers &amp; Presets</title>
+    <link rel="stylesheet" href="./options.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <img src="../icons/icon-48.png" alt="VoxBridge" class="logo" />
+          <div>
+            <h1>VoxBridge TTS</h1>
+            <p class="subtitle">Local hardware, in-browser WebGPU AI, cloud providers &amp; right-click presets</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="save-toast" class="toast"></span>
+        </div>
+      </header>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="presets">Presets</button>
+        <button class="tab" data-tab="providers">Providers</button>
+        <button class="tab" data-tab="general">Narration Flow &amp; General</button>
+      </nav>
+
+      <!-- PRESETS TAB -->
+      <main id="tab-presets" class="tab-panel active">
+        <div class="panel-header">
+          <div>
+            <h2>Right-Click Presets</h2>
+            <p class="hint">Every preset appears in your right-click context menu and floating player dropdown. Attach custom voices, speeds, Voicebox hand-off, or chunking flow per preset.</p>
+          </div>
+          <button id="btn-new-preset" class="btn btn-primary">+ New Preset</button>
+        </div>
+
+        <div id="presets-list" class="card-grid"></div>
+
+        <section id="preset-editor" class="editor hidden">
+          <div class="editor-header">
+            <h3 id="preset-editor-title">Edit Preset</h3>
+            <button id="btn-close-preset-editor" class="btn btn-ghost">Cancel</button>
+          </div>
+          <form id="preset-form" class="form-grid">
+            <input type="hidden" id="pf-id" />
+
+            <div class="field">
+              <label for="pf-name">Preset Name</label>
+              <input id="pf-name" type="text" required placeholder="e.g. Voicebox — Audiobook Narrator" />
+            </div>
+
+            <div class="field">
+              <label for="pf-provider">Provider</label>
+              <select id="pf-provider" required></select>
+            </div>
+
+            <div class="field">
+              <label for="pf-voice">Voice / Profile ID</label>
+              <div class="inline-row">
+                <input id="pf-voice" type="text" list="pf-voice-datalist" placeholder="Leave blank for default / first profile" />
+                <datalist id="pf-voice-datalist"></datalist>
+                <button type="button" id="btn-fetch-voices" class="btn btn-secondary">Fetch Voices</button>
+              </div>
+              <small id="pf-voice-hint" class="field-hint">Type a voice ID or click Fetch Voices to pull profiles from your provider.</small>
+            </div>
+
+            <div class="field">
+              <label for="pf-model">Model (optional)</label>
+              <input id="pf-model" type="text" placeholder="e.g. qwen3-tts, kokoro, gpt-4o-mini-tts" />
+            </div>
+
+            <div class="field">
+              <label for="pf-speed">Speaking Speed (<span id="pf-speed-val">1.0</span>x)</label>
+              <input id="pf-speed" type="range" min="0.5" max="2.2" step="0.05" value="1.0" />
+            </div>
+
+            <div class="field" id="pf-playback-wrap">
+              <label for="pf-playback">Playback Mode</label>
+              <select id="pf-playback">
+                <option value="browser">Play inside browser floating player (Recommended)</option>
+                <option value="voicebox_handoff">Hand off to Voicebox desktop app (/speak)</option>
+              </select>
+              <small class="field-hint">Desktop hand-off is available for Voicebox providers.</small>
+            </div>
+
+            <div class="field-divider">
+              <strong>Narration Chunking &amp; Streaming Override (Per Preset)</strong>
+              <p class="field-hint">Sentence-by-sentence starts fastest (great for lists). Paragraph or Whole Text keeps tone &amp; acoustics consistent for stories and articles.</p>
+            </div>
+
+            <div class="field">
+              <label for="pf-chunk-mode">Chunking Mode</label>
+              <select id="pf-chunk-mode">
+                <option value="inherit">Inherit Global Default</option>
+                <option value="sentence">Sentence-by-sentence (Fastest start)</option>
+                <option value="balanced">Multi-sentence (Balanced speed &amp; flow)</option>
+                <option value="paragraph">Paragraph-by-paragraph (Natural narration)</option>
+                <option value="full">Whole text (Single generation pass)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="pf-chunk-chars">Max Chunk Size (chars, blank = default)</label>
+              <input id="pf-chunk-chars" type="number" min="80" max="20000" step="50" placeholder="Auto for mode (e.g. 650 / 1600)" />
+            </div>
+
+            <div class="field">
+              <label for="pf-prefetch">Prefetch Ahead (chunks, blank = default)</label>
+              <input id="pf-prefetch" type="number" min="0" max="4" step="1" placeholder="Inherit global (0–4)" />
+              <small class="field-hint">Set 0 to only generate on demand (saves VRAM/API calls).</small>
+            </div>
+
+            <div class="form-actions full-span">
+              <button type="submit" class="btn btn-primary">Save Preset</button>
+            </div>
+          </form>
+        </section>
+      </main>
+
+      <!-- PROVIDERS TAB -->
+      <main id="tab-providers" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>TTS Providers</h2>
+            <p class="hint">Connect local servers (Voicebox, Kokoro-FastAPI, MLX-Audio, Chatterbox, OpenedAI-Speech), in-browser WebGPU Kokoro-82M, cloud APIs, or custom HTTP endpoints.</p>
+          </div>
+          <button id="btn-new-provider" class="btn btn-primary">+ Add Provider</button>
+        </div>
+
+        <div id="providers-list" class="card-grid"></div>
+
+        <section id="provider-editor" class="editor hidden">
+          <div class="editor-header">
+            <h3 id="provider-editor-title">Edit Provider</h3>
+            <button id="btn-close-provider-editor" class="btn btn-ghost">Cancel</button>
+          </div>
+          <form id="provider-form" class="form-grid">
+            <input type="hidden" id="pr-id" />
+
+            <div class="field">
+              <label for="pr-name">Provider Display Name</label>
+              <input id="pr-name" type="text" required placeholder="e.g. Local Voicebox or MLX-Audio" />
+            </div>
+
+            <div class="field">
+              <label for="pr-type">Provider Type</label>
+              <select id="pr-type" required>
+                <option value="voicebox">Voicebox (Local Studio — :17493)</option>
+                <option value="openai_compat">OpenAI-Compatible (/v1/audio/speech — Kokoro, MLX-Audio, OpenAI)</option>
+                <option value="kokoro_browser">Kokoro-82M In-Browser (WebGPU / WASM)</option>
+                <option value="elevenlabs">ElevenLabs (Cloud)</option>
+                <option value="custom_http">Custom HTTP Endpoint</option>
+                <option value="web_speech">Browser Web Speech API (Built-in)</option>
+              </select>
+            </div>
+
+            <div class="field" data-for="voicebox openai_compat elevenlabs custom_http">
+              <label for="pr-base-url">Base URL / Endpoint URL</label>
+              <input id="pr-base-url" type="url" placeholder="http://127.0.0.1:17493" />
+              <small id="pr-url-hint" class="field-hint">Localhost works automatically. Custom LAN/remote URLs will request host permission when saved.</small>
+            </div>
+
+            <div class="field" data-for="voicebox openai_compat elevenlabs custom_http">
+              <label for="pr-api-key">API Key (optional for local servers)</label>
+              <input id="pr-api-key" type="password" placeholder="Leave blank for local servers" autocomplete="off" />
+            </div>
+
+            <div class="field" data-for="voicebox openai_compat elevenlabs custom_http">
+              <label for="pr-default-model">Default Model</label>
+              <input id="pr-default-model" type="text" placeholder="e.g. qwen3-tts, kokoro, gpt-4o-mini-tts" />
+            </div>
+
+            <div class="field" data-for="voicebox">
+              <label for="pr-language">Default Language Code</label>
+              <input id="pr-language" type="text" placeholder="en" value="en" />
+            </div>
+
+            <div class="field checkbox-field" data-for="voicebox">
+              <label>
+                <input id="pr-vb-openai" type="checkbox" />
+                Use Voicebox OpenAI-compatible <code>/v1/audio/speech</code> instead of native <code>/generate</code>
+              </label>
+            </div>
+
+            <div class="field" data-for="openai_compat">
+              <label for="pr-response-format">Audio Format</label>
+              <select id="pr-response-format">
+                <option value="mp3">MP3 (Fast, compact)</option>
+                <option value="wav">WAV (Uncompressed)</option>
+                <option value="opus">Opus</option>
+                <option value="aac">AAC</option>
+              </select>
+            </div>
+
+            <div class="field" data-for="elevenlabs">
+              <label for="pr-el-format">Output Format</label>
+              <select id="pr-el-format">
+                <option value="mp3_44100_128">MP3 44.1kHz 128kbps</option>
+                <option value="mp3_22050_32">MP3 22kHz 32kbps (Fastest)</option>
+                <option value="opus_48000_64">Opus 48kHz 64kbps</option>
+              </select>
+            </div>
+
+            <div class="field" data-for="kokoro_browser">
+              <label for="pr-kokoro-model">Hugging Face ONNX Model ID</label>
+              <input id="pr-kokoro-model" type="text" value="onnx-community/Kokoro-82M-v1.0-ONNX" />
+            </div>
+
+            <div class="field" data-for="kokoro_browser">
+              <label for="pr-kokoro-dtype">WASM Quantization (WebGPU always uses fp32)</label>
+              <select id="pr-kokoro-dtype">
+                <option value="q8">q8 (~92 MB — Recommended for WASM)</option>
+                <option value="q4">q4 (Compact — WASM only)</option>
+                <option value="fp32">fp32 (~326 MB — Full precision)</option>
+              </select>
+            </div>
+
+            <div class="field" data-for="kokoro_browser">
+              <label for="pr-kokoro-device">Hardware Acceleration</label>
+              <select id="pr-kokoro-device">
+                <option value="auto">Auto (WebGPU fp32 if available, else WASM q8)</option>
+                <option value="webgpu">WebGPU (GPU — uses fp32 for clean audio)</option>
+                <option value="wasm">WASM (CPU — uses selected quantization)</option>
+              </select>
+              <small class="field-hint">Note: WebGPU requires fp32 (~326 MB cached once) because quantized q8/fp16 ops distort Kokoro audio on GPU. Pick WASM if you prefer the smaller 92 MB q8 model.</small>
+            </div>
+
+            <div class="field" data-for="custom_http">
+              <label for="pr-custom-method">HTTP Method</label>
+              <select id="pr-custom-method">
+                <option value="POST">POST</option>
+                <option value="GET">GET</option>
+              </select>
+            </div>
+
+            <div class="field" data-for="custom_http">
+              <label for="pr-custom-resp-mode">Response Format</label>
+              <select id="pr-custom-resp-mode">
+                <option value="binary">Direct audio binary (WAV / MP3 / OGG)</option>
+                <option value="json_base64">JSON containing base64 audio</option>
+                <option value="json_url">JSON containing audio URL</option>
+              </select>
+            </div>
+
+            <div class="field" data-for="custom_http">
+              <label for="pr-custom-resp-path">JSON Field Path (for JSON modes)</label>
+              <input id="pr-custom-resp-path" type="text" placeholder="e.g. audio or data.audio_url" />
+            </div>
+
+            <div class="field full-span" data-for="custom_http">
+              <label for="pr-custom-headers">Extra Headers (JSON)</label>
+              <textarea id="pr-custom-headers" rows="2" placeholder='{"X-Custom-Header": "value"}'></textarea>
+            </div>
+
+            <div class="field full-span" data-for="custom_http">
+              <label for="pr-custom-body">JSON Body Template (supports <code>{{text}}</code>, <code>{{voice}}</code>, <code>{{model}}</code>, <code>{{speed}}</code>)</label>
+              <textarea id="pr-custom-body" rows="3" placeholder='{"text": "{{text}}", "voice": "{{voice}}", "speed": {{speed}}}'></textarea>
+            </div>
+
+            <div id="pr-test-result" class="test-result full-span hidden"></div>
+
+            <div class="form-actions full-span">
+              <button type="button" id="btn-test-provider-form" class="btn btn-secondary">Test Connection</button>
+              <button type="submit" class="btn btn-primary">Save Provider</button>
+            </div>
+          </form>
+        </section>
+      </main>
+
+      <!-- GENERAL & FLOW TAB -->
+      <main id="tab-general" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Narration Flow &amp; General Settings</h2>
+            <p class="hint">Tune the latency-vs-cohesion tradeoff globally here, override per preset in the Presets tab, or switch live inside the floating player.</p>
+          </div>
+        </div>
+
+        <form id="general-form" class="settings-card">
+          <div class="form-grid">
+            <div class="field">
+              <label for="gs-chunk-mode">Global Default Chunking Mode</label>
+              <select id="gs-chunk-mode">
+                <option value="sentence">Sentence-by-sentence (Fastest start — lists &amp; quick skims)</option>
+                <option value="balanced">Multi-sentence (Balanced — 2–4 sentences per generation)</option>
+                <option value="paragraph">Paragraph-by-paragraph (Natural flow — articles &amp; stories)</option>
+                <option value="full">Whole text (Single generation — max consistency)</option>
+              </select>
+              <small class="field-hint">Larger chunks prevent AI voice shifts between sentences at the cost of a slightly longer initial wait.</small>
+            </div>
+
+            <div class="field">
+              <label for="gs-chunk-chars">Target / Max Chunk Size (characters)</label>
+              <input id="gs-chunk-chars" type="number" min="80" max="20000" step="50" />
+              <small class="field-hint">Recommended: ~300 (sentence), ~650 (balanced), ~1600 (paragraph), ~8000 (whole text).</small>
+            </div>
+
+            <div class="field">
+              <label for="gs-prefetch">Prefetch Queue Depth (0–4 chunks ahead)</label>
+              <input id="gs-prefetch" type="number" min="0" max="4" step="1" />
+              <small class="field-hint">Pre-generates upcoming chunks in the background so playback is gapless.</small>
+            </div>
+
+            <div class="field">
+              <label for="gs-corner">Floating Player Position</label>
+              <select id="gs-corner">
+                <option value="bottom-right">Bottom Right</option>
+                <option value="bottom-left">Bottom Left</option>
+                <option value="top-right">Top Right</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="gs-theme">Floating Player Theme</label>
+              <select id="gs-theme">
+                <option value="auto">Auto (Match OS / Browser)</option>
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
+
+            <div class="field checkbox-field full-span">
+              <label>
+                <input id="gs-fallback" type="checkbox" />
+                Automatically fall back to built-in Browser Voice if a local server is offline or unreachable
+              </label>
+            </div>
+
+            <div class="field checkbox-field full-span">
+              <label>
+                <input id="gs-highlight" type="checkbox" />
+                Highlight currently spoken passage directly on the webpage
+              </label>
+            </div>
+
+            <div class="form-actions full-span">
+              <button type="submit" class="btn btn-primary">Save Settings</button>
+            </div>
+          </div>
+        </form>
+
+        <section class="settings-card backup-card">
+          <h3>Backup &amp; Restore Configuration</h3>
+          <p class="hint">Export your providers and presets as JSON (useful when syncing between Firefox and Chromium).</p>
+          <div class="inline-row">
+            <button type="button" id="btn-export" class="btn btn-secondary">Export JSON</button>
+            <label class="btn btn-secondary file-btn">
+              Import JSON
+              <input id="input-import" type="file" accept="application/json" hidden />
+            </label>
+            <button type="button" id="btn-reset" class="btn btn-danger">Reset to Defaults</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="./options.js"></script>
+  </body>
+</html>

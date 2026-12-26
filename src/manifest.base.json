@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "VoxBridge — Local & AI Text-to-Speech",
+  "short_name": "VoxBridge",
+  "version": "1.0.0",
+  "description": "Real-time AI text-to-speech for selected text and web pages using local servers (Voicebox, Kokoro-FastAPI, MLX-Audio), in-browser WebGPU Kokoro-82M, cloud APIs, or browser voices.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "VoxBridge AI Text-to-Speech",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/content.bundle.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "http://[::1]/*",
+    "https://api.openai.com/*",
+    "https://api.elevenlabs.io/*",
+    "https://huggingface.co/*",
+    "https://*.hf.co/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["vendor/kokoro/*", "icons/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

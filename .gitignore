@@ -1,0 +1,14 @@
+# Build outputs (regenerated cleanly by `python3 scripts/build.py`)
+dist/
+
+# Downloaded Kokoro-82M third-party runtime (~23.8 MB; fetched via `python3 scripts/fetch-kokoro-runtime.py`)
+src/vendor/
+
+# Automatically preserved architecture snapshots (created by .git/hooks/post-commit)
+.snapshots/
+
+# OS & Python artifacts
+.DS_Store
+__pycache__/
+*.pyc
+node_modules/
