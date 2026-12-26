@@ -13,23 +13,23 @@
     },
     {
       "id": "US-02",
-      "title": "Reliable AI playback without unnecessary fallback or overlap crashes",
-      "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back to Browser Voice unnecessarily or crashing when chunks prefetch.",
-      "source": "Provided (chat progress report + coding fix)",
-      "status": "verified",
-      "statusLabel": "Verified (Firefox · Chrome Re-check Open)",
+      "title": "Reliable AI playback without unnecessary fallback, overlap crashes, or rapid-skip stalls",
+      "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back unnecessarily, crashing on prefetch overlap, or stalling for 30-48s when I skip rapidly with Next/Prev.",
+      "source": "Provided (DR-001–DR-009)",
+      "status": "in_progress",
+      "statusLabel": "Open · Rapid-Skip Stall (DR-009) & Chrome Check (DR-004)",
       "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "scripts/test.py"],
-      "acceptance": "Firefox stability verified across ~10 runs plus DR-003/DR-006/DR-007 (25-chunk post-234bdc9 run with zero fallback or ONNX overlap crashes; 74/74 automated tests). Open follow-up: re-verify Chrome post-model-cache handoff from DR-004 on 234bdc9."
+      "acceptance": "Zero fallback/ONNX crashes verified across Firefox runs (DR-003/006/007/008/009). Remaining: supersede/cancel stale queued Kokoro jobs on rapid Next/Prev skipping (DR-009) and re-verify Chrome post-cache handoff (DR-004)."
     },
     {
       "id": "US-03",
       "title": "Capture Google Search AI Overview & AI Mode in Whole-Page reading",
-      "story": "As a user reading Google Search results with Read Whole Page, I want the Google Search AI Overview / AI selection block to be captured and read aloud in order without breaking standard web articles.",
-      "source": "Provided (bug report)",
-      "status": "verify",
-      "statusLabel": "AI Overview Verified (Firefox) · Needs AI Mode & Chrome",
-      "relatedFiles": ["src/content/readability.js", "src/content/highlighter.js"],
-      "acceptance": "Google Search AI Overview prose, headings, and collapsed-behind-Show-more bullets verified live on Firefox in DR-006 (75 chunks) and DR-007 (full 22-chunk overview). Remaining: verify Google AI Mode and Chrome, and skip right-hand citation card noise (tracked in US-07)."
+      "story": "As a user reading Google Search results with Read Whole Page, I want the Google Search AI Overview / AI selection block to be captured completely—including clickable entity names—without breaking standard web articles.",
+      "source": "Provided (DR-005–DR-008)",
+      "status": "in_progress",
+      "statusLabel": "Regression · Inline Entity Links Stripped (DR-008)",
+      "relatedFiles": ["src/content/readability.js", "src/content/highlighter.js", "scripts/test.py"],
+      "acceptance": "Google AI Overview prose, headings, and inline [role='button'] entity names ('David Baszucki', 'Erik Cassel') are all preserved; right-hand citation rails and inline YouTube cards are skipped; verified on Firefox, Chrome & AI Mode."
     },
     {
       "id": "US-04",
@@ -63,23 +63,23 @@
     },
     {
       "id": "US-07",
-      "title": "Clean article reading order without sidebar captions or citation noise",
-      "story": "As a listener using Read Whole Page on Wikipedia or Google Search, I want narration to begin with the main body prose and skip right-floated figure captions, footnote brackets ([1], [notes 1]), and citation card metadata or raw Markdown tables.",
-      "source": "Provided (DR-003 & DR-007 debug reports)",
-      "status": "verify",
-      "statusLabel": "Fix Built (113/113 Tests) · Needs Live Test",
-      "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
-      "acceptance": "Wikipedia Whole-Page starts on <header><h1> title and lead paragraph (skipping <figure>/<figcaption>, sup.reference, .infobox, .navbox, .reflist, [edit]); Google Search excludes embedded YouTube cards, right-hand citation rails, and raw Markdown tables."
+      "title": "Clean article reading order without sidebar captions, end-matter, or URL/citation noise",
+      "story": "As a listener using Read Whole Page or Read Selection, I want clean body prose without Wikipedia captions/External Links, Google citation/YouTube cards, 4chan omitted-reply banners, punctuation-only chunks (>>), or 19-digit URLs spelled out.",
+      "source": "Provided (DR-003, DR-007, DR-008, DR-009)",
+      "status": "in_progress",
+      "statusLabel": "Partial · YouTube Card, Wiki End-Matter & >>/URLs Open",
+      "relatedFiles": ["src/content/readability.js", "src/shared/text-processing.js", "scripts/test.py"],
+      "acceptance": "Verified live: Wikipedia captions & Google right-hand citation rails skipped (DR-008), 4chan post headers/files stripped (DR-009). Remaining: strip live Google inline YouTube cards, stop Wikipedia at See also/External links, strip 4chan .summary, drop punctuation-only chunks (>>), normalize Unicode minus (−), and handle bare URLs gracefully."
     },
     {
       "id": "US-08",
-      "title": "Instant pause during synthesis & accurate span highlighting",
-      "story": "As a listener controlling playback at 1.5x–2x speed, I want the Play/Pause button to stay clickable to pause or cancel even while a chunk is Synthesizing, and I want highlights to cover the full spoken sentence cleanly.",
-      "source": "Provided (DR-005, DR-006 & DR-007 debug reports)",
+      "title": "Instant pause during synthesis, silent paused jumps & accurate full-sentence highlights",
+      "story": "As a listener controlling playback at 1x–2x speed, I want Play/Pause to pause/cancel immediately even while Synthesizing, jumping while paused not to flash Synthesizing, and highlights to cover the full sentence including leading bold/link markup.",
+      "source": "Provided (DR-005, DR-006, DR-007, DR-008)",
       "status": "in_progress",
-      "statusLabel": "Open · Logged from DR-007",
+      "statusLabel": "Open · Pause, Paused-Jump & Span Highlighting",
       "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/content/highlighter.js"],
-      "acceptance": "Clicking Play/Pause while Synthesizing immediately pauses playback instead of waiting for synthesis to finish; rapid skip clears stale highlights; inline formatted sentences highlight completely without early cutoff."
+      "acceptance": "Clicking Play/Pause while Synthesizing pauses immediately; jumping chunks while paused updates highlight cleanly without synthesizing; sentences starting with <b>/<a> or containing styled spans/em-dashes highlight completely."
     },
     {
       "id": "US-09",
@@ -94,12 +94,12 @@
     {
       "id": "US-10",
       "title": "Read all visible threads on 4chan board index pages (not just the first thread)",
-      "story": "As a user running Read Whole Page on a 4chan board index page (non-catalog, non-single-thread view), I want VoxBridge to read across all displayed threads on the page rather than stopping at the end of the first thread.",
-      "source": "Provided (live smoke test)",
+      "story": "As a user running Read Whole Page on a 4chan board index page (non-catalog, non-single-thread view), I want VoxBridge to read across all displayed threads on the page (without omitted-reply banners) rather than stopping at the end of the first thread.",
+      "source": "Provided (live smoke test & DR-009)",
       "status": "in_progress",
-      "statusLabel": "Logged · From Live Smoke Test",
+      "statusLabel": "Open · Confirmed in DR-009",
       "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
-      "acceptance": "On 4chan board index pages with multiple .thread containers inside form#delform > .board, Read Whole Page selects .board (reading all displayed threads) rather than locking onto only the first .thread via querySelector('.thread')."
+      "acceptance": "On 4chan board index pages with multiple .thread containers inside form#delform > .board, Read Whole Page selects .board (reading all displayed threads) and excludes .summary omitted-reply UI chrome."
     }
   ]
 }
