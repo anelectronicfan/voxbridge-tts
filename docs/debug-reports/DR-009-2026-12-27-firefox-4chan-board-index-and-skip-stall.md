@@ -6,7 +6,7 @@ browser: "Firefox"
 page_tested: "https://boards.4chan.org/a/"
 commit: "edb9338"
 status: "open"
-stories: ["US-01", "US-02", "US-07", "US-08", "US-09"]
+stories: ["US-01", "US-02", "US-07", "US-08", "US-09", "US-10"]
 summary: "Post-edb9338 Firefox live test on 4chan /a/ board index stripped Thread 1 metadata cleanly but stopped after the first thread (10/10 chunks), read omitted-reply chrome, and hit a 32-48s Synthesizing stall after rapid Next skips on Read Selection."
 ---
 
@@ -35,7 +35,7 @@ summary: "Post-edb9338 Firefox live test on 4chan /a/ board index stripped Threa
 - **Expected:** `Read Whole Page` on a 4chan board index extracts all visible threads cleanly (without omitted-reply chrome), `Read Selection` filters empty punctuation-only chunks (`>>`) and handles URLs gracefully, and clicking `Next` rapidly cancels/supersedes queued Kokoro inference jobs without stalling playback.
 - **Observed:**
   - **Verified (`US-07`, `US-09`, `US-08`):** Within Thread 1, `Read Whole Page` stripped 4chan `Anonymous` headers, post IDs, `[Reply] ▶`, `>>` side arrows, quote links, and `File:` metadata cleanly, with accurate in-page highlighting and zero fallback/crashes.
-  - **Issue 1 — High (`US-09`, `US-07`, 4chan board index stops after Thread 1):** `Read Whole Page` extracted only the first `.thread` (`10/10` chunks) and reported `Finished reading.`, ignoring Thread 2+ on `boards.4chan.org/a/`.
+  - **Issue 1 — High (`US-10`, `US-09`, `US-07`, 4chan board index stops after Thread 1):** `Read Whole Page` extracted only the first `.thread` (`10/10` chunks) and reported `Finished reading.`, ignoring Thread 2+ on `boards.4chan.org/a/`.
   - **Issue 2 — High (`US-02`, `US-08`, 32–48s `Synthesizing...` stall after rapid `Next` skips):** Skipping rapidly across ~13 chunks (including Japanese-filename image metadata) queued uncancelled Kokoro ONNX/WASM synthesis jobs behind the serialized inference lock, stalling the target chunk for >30s (`02:44`–`03:31`) and again for 15s (`03:42`–`03:56`).
   - **Issue 3 — Medium (`US-07`, `US-09`, `Read Selection` URL/punctuation/header noise):** Punctuation-only `>>` chunk was sent to TTS (~8s silence + clipped blip); URLs were split at `?` and read digit-by-digit (`2 quintillion...`, 15s for one X link); `No.` / `▶` spoken as `"no point"` / `"play button"`.
   - **Issue 4 — Low (`US-07`, `US-09`, Omitted-reply UI chrome read in `Read Whole Page`):** `.summary` text (`"100 replies and 43 images omitted. Click here to view."`) was extracted and spoken during Run 1 (`00:23`–`00:29`).
