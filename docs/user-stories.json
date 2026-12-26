@@ -17,9 +17,9 @@
       "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back to Browser Voice unnecessarily or crashing when chunks prefetch.",
       "source": "Provided (chat progress report + coding fix)",
       "status": "verified",
-      "statusLabel": "Verified (~10 runs + 74 tests)",
+      "statusLabel": "Verified (Firefox · Chrome Re-check Open)",
       "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "scripts/test.py"],
-      "acceptance": "Fallback did not trigger unnecessarily across ~10 whole-page runs, and Kokoro ONNX inference is now serialized with deferred prefetch and covered by scripts/test.py."
+      "acceptance": "Firefox stability verified across ~10 runs plus DR-003/DR-006/DR-007 (25-chunk post-234bdc9 run with zero fallback or ONNX overlap crashes; 74/74 automated tests). Open follow-up: re-verify Chrome post-model-cache handoff from DR-004 on 234bdc9."
     },
     {
       "id": "US-03",
@@ -27,9 +27,9 @@
       "story": "As a user reading Google Search results with Read Whole Page, I want the Google Search AI Overview / AI selection block to be captured and read aloud in order without breaking standard web articles.",
       "source": "Provided (bug report)",
       "status": "verify",
-      "statusLabel": "Fix Built · Needs Live Test",
+      "statusLabel": "AI Overview Verified (Firefox) · Needs AI Mode & Chrome",
       "relatedFiles": ["src/content/readability.js", "src/content/highlighter.js"],
-      "acceptance": "Google AI Overview div/span prose and headings are extracted cleanly before organic results; standard articles remain noise-free (37/37 unit tests pass; awaiting live browser test)."
+      "acceptance": "Google Search AI Overview prose, headings, and collapsed-behind-Show-more bullets verified live on Firefox in DR-006 (75 chunks) and DR-007 (full 22-chunk overview). Remaining: verify Google AI Mode and Chrome, and skip right-hand citation card noise (tracked in US-07)."
     },
     {
       "id": "US-04",
@@ -43,23 +43,53 @@
     },
     {
       "id": "US-05",
-      "title": "Floating mini-player with flow controls and non-destructive highlighting",
-      "story": "As a listener, I want to pause, skip, change speed or chunking flow (Sentence / Balanced / Paragraph / Whole text), see a clickable transcript, and watch spoken sentences highlight without breaking the host page.",
-      "source": "Inferred from codebase",
-      "status": "done",
-      "statusLabel": "Done",
-      "relatedFiles": ["src/content/player-ui.js", "src/content/highlighter.js", "src/shared/text-processing.js"],
-      "acceptance": "Shadow DOM player stays visually isolated; CSS Custom Highlight API highlights live sentences without mutating page DOM."
+      "title": "Floating mini-player with flow controls, crisp 2x speed, and non-destructive highlighting",
+      "story": "As a listener, I want to pause, skip, change speed (up to 2x without clipping starting syllables) or chunking flow, see a clickable transcript, and watch spoken sentences highlight without breaking the host page.",
+      "source": "Inferred from codebase + DR-007 feedback",
+      "status": "in_progress",
+      "statusLabel": "Polish Open · 2x Onset Clipping (DR-007)",
+      "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/content/highlighter.js", "src/shared/text-processing.js"],
+      "acceptance": "Shadow DOM player stays visually isolated, CSS Custom Highlight API highlights full sentences, and 1.5x–2x playback preserves leading syllables cleanly without robotic artifacts."
     },
     {
       "id": "US-06",
       "title": "Plain-English architecture tracking, Git snapshots & lightweight debug reports",
       "story": "As the project owner, I want Git-tied visual snapshots, tracked user stories, and compact text summaries of large screen recordings stored in the repo so every chat shares clear context.",
       "source": "Provided (architecture chat)",
-      "status": "in_progress",
-      "statusLabel": "In Progress",
+      "status": "verified",
+      "statusLabel": "Verified (DR-001–DR-007 + 7 Snapshots)",
       "relatedFiles": ["scripts/record-snapshot.py", "docs/user-stories.json", "docs/debug-reports/TEMPLATE.md"],
-      "acceptance": "Git post-commit hook preserves snapshots automatically; user stories and distilled debug reports appear in the interactive dashboard."
+      "acceptance": "Git post-commit hook preserves snapshots automatically; user stories and distilled debug reports (including spoken commentary) appear in the interactive dashboard."
+    },
+    {
+      "id": "US-07",
+      "title": "Clean article reading order without sidebar captions or citation noise",
+      "story": "As a listener using Read Whole Page on Wikipedia or Google Search, I want narration to begin with the main body prose and skip right-floated figure captions, footnote brackets ([1], [notes 1]), and citation card metadata or raw Markdown tables.",
+      "source": "Provided (DR-003 & DR-007 debug reports)",
+      "status": "in_progress",
+      "statusLabel": "Open · Logged from DR-003 & DR-007",
+      "relatedFiles": ["src/content/readability.js", "src/shared/text-processing.js"],
+      "acceptance": "Wikipedia Whole-Page reading starts on the lead paragraph instead of <figcaption>, strips sup.reference citation markers, and Google Search excludes right-hand citation cards containing raw Markdown table snippets."
+    },
+    {
+      "id": "US-08",
+      "title": "Instant pause during synthesis & accurate span highlighting",
+      "story": "As a listener controlling playback at 1.5x–2x speed, I want the Play/Pause button to stay clickable to pause or cancel even while a chunk is Synthesizing, and I want highlights to cover the full spoken sentence cleanly.",
+      "source": "Provided (DR-005, DR-006 & DR-007 debug reports)",
+      "status": "in_progress",
+      "statusLabel": "Open · Logged from DR-007",
+      "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/content/highlighter.js"],
+      "acceptance": "Clicking Play/Pause while Synthesizing immediately pauses playback instead of waiting for synthesis to finish; rapid skip clears stale highlights; inline formatted sentences highlight completely without early cutoff."
+    },
+    {
+      "id": "US-09",
+      "title": "Major site-family compatibility matrix & offline browser PDF reading",
+      "story": "As a reader browsing across the web, I want VoxBridge to reliably extract and read major site families—search engines (Google, Bing, DuckDuckGo, Yahoo), wikis (Wikipedia/MediaWiki, Fandom), forums (Reddit, 4chan), long-form reading (AO3, news), and offline browser PDFs—verified by an automated fixture matrix.",
+      "source": "Provided (architecture chat & DR-007 Discord discussion)",
+      "status": "in_progress",
+      "statusLabel": "Planned · Roadmap",
+      "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
+      "acceptance": "Automated DOM fixture tests cover each major site family in scripts/test.py, and browser PDF reading strategy (Firefox PDF.js text layer + Chrome PDF support plan) is validated."
     }
   ]
 }

@@ -310,11 +310,43 @@ def build_issues(git_info: dict) -> list:
     issues = [
         {
             "category": "verify",
-            "badge": "Needs Live Test",
+            "badge": "Open · High",
+            "badgeClass": "status-issue",
+            "title": "Severe 2x leading-onset audio clipping & artifacts in Kokoro-82M (DR-007)",
+            "file": "src/content/audio-queue.js · src/providers/kokoro-browser.js",
+            "detail": "At 2x speed, Kokoro-82M drops the first 1–2 syllables of nearly every chunk ('DevEx' -> 'Vex', 'Pandemic' -> 'demic') and sounds robotic. Consider generating at 1x and using pitch-preserved playbackRate.",
+        },
+        {
+            "category": "verify",
+            "badge": "Open · High",
+            "badgeClass": "status-issue",
+            "title": "Play/Pause button ignores clicks while Synthesizing / buffering (DR-007)",
+            "file": "src/content/audio-queue.js · src/content/player-ui.js",
+            "detail": "togglePlayPause() only handles 'playing' | 'paused' | 'ended', ignoring clicks during 'loading' state between fast 2x chunks.",
+        },
+        {
+            "category": "verify",
+            "badge": "Open · High",
             "badgeClass": "status-verify",
-            "title": 'Google Search AI Overview & AI Mode skipped during "Read Whole Page"',
+            "title": "Sidebar citation noise: Wikipedia <figcaption>/[1] & Google YouTube/Markdown cards (DR-003, DR-007)",
+            "file": "src/content/readability.js · src/shared/text-processing.js",
+            "detail": "Wikipedia reads right-floated figure captions before the article intro and speaks [1]/[notes 1]; Google Search walks into embedded YouTube cards and raw Markdown tables in right-hand citation cards.",
+        },
+        {
+            "category": "verify",
+            "badge": "Needs Chrome Re-test",
+            "badgeClass": "status-verify",
+            "title": "Chrome mid-session fallback after initial WebGPU model cache (DR-004)",
+            "file": "src/providers/kokoro-browser.js · src/offscreen/offscreen.js",
+            "detail": "Chunk 1 played cleanly in Chrome WebGPU fp32, then Chunk 2 dropped the worker before commit 234bdc9 added Chrome keep-alive + serialization. Ready for a quick Chrome re-test.",
+        },
+        {
+            "category": "resolved",
+            "badge": "Live-Verified (Firefox)",
+            "badgeClass": "status-done",
+            "title": "Google Search AI Overview captured in Read Whole Page (DR-006 & DR-007)",
             "file": "src/content/readability.js · highlighter.js",
-            "detail": "Root cause fixed and rebuilt into dist/ (covered by automated DOM tests). Reload the unpacked extension and verify on live Google Search.",
+            "detail": "Verified live across Denver Airport (75 chunks, started collapsed) and History of Roblox (full 22-chunk AI Overview) with zero fallback or ONNX crashes.",
         },
         {
             "category": "resolved",
@@ -328,17 +360,9 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Unnecessary fallback to Browser Voice during whole-page reading",
+            "title": "Firefox 30s disconnect fallback & WebGPU garbled audio (DR-001, DR-002)",
             "file": "src/content/audio-queue.js · kokoro-browser.js",
-            "detail": "Stabilized across ~10 test runs via MV3 worker sleep retry, Firefox keep-alive timer, and WebGPU fp32 / WASM q8 selection.",
-        },
-        {
-            "category": "resolved",
-            "badge": "Resolved",
-            "badgeClass": "status-done",
-            "title": "Garbled Kokoro audio on WebGPU & macOS novelty fallback voices",
-            "file": "src/providers/kokoro-browser.js · audio-queue.js",
-            "detail": "Enforced fp32 dtype on WebGPU (q8 on WASM), clean 16-bit PCM WAV encoding, novelty voice filtering, and 35ms SpeechSynthesis breather.",
+            "detail": "Fixed via MV3 retry, Firefox keep-alive, WebGPU fp32 / WASM q8 guard, and 16-bit PCM WAV encoding; confirmed across DR-003, DR-006, and DR-007.",
         },
     ]
 
@@ -347,18 +371,9 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Git versioning & automatic post-commit snapshots enabled",
-            "file": ".git/hooks/post-commit · scripts/record-snapshot.py",
-            "detail": f"Repository active on branch '{git_info.get('branch', 'main')}' with {git_info.get('commitCount', 1)} commit(s). Every commit preserves an immutable snapshot automatically.",
-        })
-    else:
-        issues.append({
-            "category": "watch",
-            "badge": "Project Health",
-            "badgeClass": "status-watch",
-            "title": "No Git version control initialized yet",
-            "file": "voxbridge-tts/",
-            "detail": "Initialize git to track milestones as rollback-able commits.",
+            "title": "Git versioning, automatic snapshots & distilled debug reports (DR-001–DR-007)",
+            "file": ".git/hooks/post-commit · docs/debug-reports/",
+            "detail": f"Active on branch '{git_info.get('branch', 'main')}' with {git_info.get('commitCount', 1)} commit(s); 7 recordings distilled into compact Markdown reports.",
         })
 
     if has_test_suite:
@@ -370,24 +385,25 @@ def build_issues(git_info: dict) -> list:
             "file": "scripts/test.py",
             "detail": "7-suite zero-dependency runner (74 JS assertions + manifest, WASM, archive & syntax checks) runs in ~2 seconds via `python3 scripts/test.py`.",
         })
-    else:
-        issues.append({
-            "category": "watch",
-            "badge": "Project Health",
-            "badgeClass": "status-watch",
-            "title": "Automated unit tests aren't saved inside the repo yet",
-            "file": "scripts/test.py (not yet created)",
-            "detail": "Add a permanent regression runner inside the repo.",
-        })
 
-    issues.append({
-        "category": "watch",
-        "badge": "Watchout",
-        "badgeClass": "status-watch",
-        "title": "Google Search frequently rotates its DOM layout",
-        "file": "src/content/readability.js",
-        "detail": "Semantic heading fallback avoids brittle class names, but testing collapsed 'Show more', expanded overviews, and AI Mode live is recommended.",
-    })
+    issues.extend([
+        {
+            "category": "watch",
+            "badge": "Polish · Medium",
+            "badgeClass": "status-watch",
+            "title": "Partial highlight cutoff on formatted spans & TTS symbol reading (DR-006, DR-007)",
+            "file": "src/content/highlighter.js · src/shared/text-processing.js",
+            "detail": "Highlights occasionally cut short on styled spans/em-dashes; Kokoro reads 'vs.' as 'V S' and '~7,000' as 'tilde 7,000'.",
+        },
+        {
+            "category": "watch",
+            "badge": "Architecture Note",
+            "badgeClass": "status-watch",
+            "title": "Browser PDF support differs sharply between Firefox and Chrome (US-09)",
+            "file": "src/content/readability.js",
+            "detail": "Firefox PDF.js exposes selectable HTML text layers in the DOM, while Chrome's native PDF viewer uses a closed plugin that content scripts cannot read directly.",
+        },
+    ])
     return issues
 
 
@@ -608,7 +624,7 @@ def main():
             "providers": 6,
             "packageSize": scan["packageSize"],
             "testsLabel": "74 / 74 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
-            "focusLabel": "1 fix awaiting live browser test",
+            "focusLabel": "DR-007 fixes: 2x clip, pause & citations",
         },
         "diff": diff,
         "segments": segments,
