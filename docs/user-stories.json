@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "stories": [
+    {
+      "id": "US-01",
+      "title": "Right-click any selection or webpage for instant AI narration",
+      "story": "As a reader, I want to highlight text or trigger Read Whole Page from the right-click menu or toolbar popup and listen to clean narration without leaving the page.",
+      "source": "Inferred from codebase & README",
+      "status": "done",
+      "statusLabel": "Done",
+      "relatedFiles": ["src/background/index.js", "src/popup/popup.js", "src/content/content.js"],
+      "acceptance": "Right-click menu and popup trigger Selection and Whole Page reading cleanly across Chrome and Firefox."
+    },
+    {
+      "id": "US-02",
+      "title": "Reliable AI playback without unnecessary fallback triggers",
+      "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back to Browser Voice unnecessarily.",
+      "source": "Provided (chat progress report)",
+      "status": "verified",
+      "statusLabel": "Verified (~10 runs)",
+      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js"],
+      "acceptance": "Fallback did not trigger unnecessarily across ~10 whole-page test runs."
+    },
+    {
+      "id": "US-03",
+      "title": "Capture Google Search AI Overview & AI Mode in Whole-Page reading",
+      "story": "As a user reading Google Search results with Read Whole Page, I want the Google Search AI Overview / AI selection block to be captured and read aloud in order without breaking standard web articles.",
+      "source": "Provided (bug report)",
+      "status": "verify",
+      "statusLabel": "Fix Built · Needs Live Test",
+      "relatedFiles": ["src/content/readability.js", "src/content/highlighter.js"],
+      "acceptance": "Google AI Overview div/span prose and headings are extracted cleanly before organic results; standard articles remain noise-free (37/37 unit tests pass; awaiting live browser test)."
+    },
+    {
+      "id": "US-04",
+      "title": "Flexible local, in-browser, cloud, and built-in voice engines",
+      "story": "As a user, I want to switch between local servers (Voicebox, Kokoro-FastAPI), offline in-browser Kokoro-82M, cloud APIs (OpenAI, ElevenLabs), or instant Browser Voice using saved presets.",
+      "source": "Inferred from codebase",
+      "status": "done",
+      "statusLabel": "Done",
+      "relatedFiles": ["src/providers/index.js", "src/options/options.js", "src/shared/storage.js"],
+      "acceptance": "All 6 provider adapters, preset profiles, and local/cloud proxy routing work via Background Script."
+    },
+    {
+      "id": "US-05",
+      "title": "Floating mini-player with flow controls and non-destructive highlighting",
+      "story": "As a listener, I want to pause, skip, change speed or chunking flow (Sentence / Balanced / Paragraph / Whole text), see a clickable transcript, and watch spoken sentences highlight without breaking the host page.",
+      "source": "Inferred from codebase",
+      "status": "done",
+      "statusLabel": "Done",
+      "relatedFiles": ["src/content/player-ui.js", "src/content/highlighter.js", "src/shared/text-processing.js"],
+      "acceptance": "Shadow DOM player stays visually isolated; CSS Custom Highlight API highlights live sentences without mutating page DOM."
+    },
+    {
+      "id": "US-06",
+      "title": "Plain-English architecture tracking, Git snapshots & lightweight debug reports",
+      "story": "As the project owner, I want Git-tied visual snapshots, tracked user stories, and compact text summaries of large screen recordings stored in the repo so every chat shares clear context.",
+      "source": "Provided (architecture chat)",
+      "status": "in_progress",
+      "statusLabel": "In Progress",
+      "relatedFiles": ["scripts/record-snapshot.py", "docs/user-stories.json", "docs/debug-reports/TEMPLATE.md"],
+      "acceptance": "Git post-commit hook preserves snapshots automatically; user stories and distilled debug reports appear in the interactive dashboard."
+    }
+  ]
+}

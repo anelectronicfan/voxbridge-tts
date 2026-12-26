@@ -63,6 +63,8 @@ FILE_META = {
     "scripts/record-snapshot.py": (None, "Git post-commit snapshot recorder that archives empirical codebase state and diffs automatically on every commit."),
     "README.md": (None, "Install, build, and local server connection instructions."),
     ".gitignore": (None, "Keeps generated dist/ builds, large downloaded Kokoro binaries, and local .snapshots/ out of Git history."),
+    "docs/user-stories.json": (None, "Structured list of user stories (provided & inferred), statuses, related files, and acceptance criteria tracked across chats."),
+    "docs/debug-reports/TEMPLATE.md": (None, "Lightweight Markdown template for distilling large screen recordings into compact, Git-tracked text debug reports."),
 }
 
 GROUP_SPECS = [
@@ -71,6 +73,7 @@ GROUP_SPECS = [
     ("src/providers/", "Connectors for each TTS voice engine", "var(--chart-3)", lambda p: p.startswith("src/providers/")),
     ("src/shared/", "Shared helpers used across zones", "var(--chart-4)", lambda p: p.startswith("src/shared/")),
     ("src/background/", "Trusted middleman outside webpages", "var(--chart-6)", lambda p: p.startswith("src/background/")),
+    ("docs/", "User stories & distilled text debug reports", "var(--chart-5)", lambda p: p.startswith("docs/")),
     ("scripts/, offscreen/ & meta", "Build tools, snapshot hook, Chrome AI host & config", "var(--muted-foreground)", lambda p: True),
 ]
 
@@ -369,6 +372,80 @@ def build_issues(git_info: dict) -> list:
     return issues
 
 
+def load_user_stories() -> list[dict]:
+    path = ROOT / "docs" / "user-stories.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("stories", []) if isinstance(data, dict) else []
+    except Exception:
+        return []
+
+
+def parse_frontmatter(text: str) -> dict:
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, flags=re.DOTALL)
+    if not m:
+        return {}
+    meta = {}
+    for line in m.group(1).splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        k = k.strip()
+        v = v.strip()
+        if v.startswith("[") and v.endswith("]"):
+            try:
+                meta[k] = json.loads(v.replace("'", '"'))
+            except Exception:
+                meta[k] = [x.strip().strip('"\'') for x in v[1:-1].split(",") if x.strip()]
+        else:
+            meta[k] = v.strip('"\'')
+    return meta
+
+
+def load_debug_reports() -> dict:
+    reports_dir = ROOT / "docs" / "debug-reports"
+    reports = []
+    if reports_dir.exists():
+        for p in sorted(reports_dir.glob("*.md")):
+            if p.name.upper() == "TEMPLATE.MD" or p.name.upper() == "README.MD":
+                continue
+            text = p.read_text(encoding="utf-8", errors="ignore")
+            fm = parse_frontmatter(text)
+            title_m = re.search(r"^#\s+(.+)$", text, flags=re.MULTILINE)
+            reports.append({
+                "id": fm.get("id") or p.stem,
+                "file": f"docs/debug-reports/{p.name}",
+                "title": title_m.group(1).strip() if title_m else p.stem,
+                "date": fm.get("date", ""),
+                "sourceRecording": fm.get("source_recording", ""),
+                "browser": fm.get("browser", ""),
+                "commit": fm.get("commit", ""),
+                "status": fm.get("status", "info"),
+                "stories": fm.get("stories", []),
+                "summary": fm.get("summary", ""),
+                "size": human_size(p.stat().st_size),
+            })
+
+    # Empirically inspect sibling raw recordings folder (read-only) to show backlog size
+    raw_dir = ROOT.parent / "voxbridge user debug artefacts"
+    raw_count = 0
+    raw_bytes = 0
+    if raw_dir.exists():
+        for f in raw_dir.iterdir():
+            if f.is_file() and not f.name.startswith("."):
+                raw_count += 1
+                raw_bytes += f.stat().st_size
+
+    return {
+        "reports": reports,
+        "rawArtefactsCount": raw_count,
+        "rawArtefactsSize": human_size(raw_bytes) if raw_count else "0 B",
+    }
+
+
 def compute_diff(prev_snap: dict | None, curr_scan: dict) -> dict | None:
     if not prev_snap:
         return None
@@ -482,6 +559,8 @@ def main():
     scan = scan_workspace()
     diff = compute_diff(prev_snap, scan)
     segments, file_tree = build_ui_tree_and_segments(scan, diff)
+    user_stories = load_user_stories()
+    debug_reports = load_debug_reports()
 
     label = args.label or (git_info.get("subject") if args.from_git and git_info.get("subject") else f"Snapshot #{next_num}")
     note = args.note or (
@@ -517,6 +596,8 @@ def main():
         "fileTree": file_tree,
         "milestones": build_milestones(git_info),
         "issues": build_issues(git_info),
+        "userStories": user_stories,
+        "debugReports": debug_reports,
         "rawFiles": scan["files"],
     }
 
