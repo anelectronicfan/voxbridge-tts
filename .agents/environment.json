@@ -1,0 +1,3 @@
+{
+  "install": "if ! command -v jsc >/dev/null 2>&1 && [ ! -x /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc ] && command -v apt-get >/dev/null 2>&1; then sudo DEBIAN_FRONTEND=noninteractive apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libjavascriptcoregtk-bin; fi && ([ -f src/vendor/kokoro/ready.json ] || python3 scripts/fetch-kokoro-runtime.py) && python3 scripts/build.py"
+}
