@@ -64,7 +64,7 @@ function getHighlightClassTokens(el) {
 
 function isHighlightExcludedElement(el, rootNode) {
   if (!el || el.nodeType !== 1) return true;
-  if (el.id === 'voxbridge-player-host') return true;
+  if (el.id === 'voxbridge-player-host' || el.id === 'voxbridge-section-overlay') return true;
   if (el === rootNode) return false;
   if (HIGHLIGHT_SKIP_TAGS.has(el.tagName)) return true;
 

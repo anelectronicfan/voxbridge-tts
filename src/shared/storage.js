@@ -1,5 +1,10 @@
 import { storageGet, storageSet } from './browser-api.js';
-import { STORAGE_KEY, createDefaultConfig } from './constants.js';
+import {
+  STORAGE_KEY,
+  READING_PROFILES,
+  READING_PROFILE_DEFAULTS,
+  createDefaultConfig,
+} from './constants.js';
 
 function mergeConfig(stored) {
   const defaults = createDefaultConfig();
@@ -7,12 +12,26 @@ function mergeConfig(stored) {
     return defaults;
   }
 
+  const storedSettings = stored.settings && typeof stored.settings === 'object' ? stored.settings : {};
+  const rawProfile = storedSettings.readingProfile || defaults.settings.readingProfile;
+  const readingProfile = READING_PROFILE_DEFAULTS[rawProfile] ? rawProfile : READING_PROFILES.CLEAN;
+  const profileBase = READING_PROFILE_DEFAULTS[readingProfile];
+  const storedFilters =
+    storedSettings.readingFilters && typeof storedSettings.readingFilters === 'object'
+      ? storedSettings.readingFilters
+      : {};
+
   return {
     version: defaults.version,
     defaultPresetId: stored.defaultPresetId || defaults.defaultPresetId,
     settings: {
       ...defaults.settings,
-      ...(stored.settings || {}),
+      ...storedSettings,
+      readingProfile,
+      readingFilters: {
+        ...profileBase,
+        ...storedFilters,
+      },
     },
     providers: Array.isArray(stored.providers) && stored.providers.length > 0
       ? stored.providers

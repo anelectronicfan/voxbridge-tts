@@ -1,4 +1,8 @@
-import { CHUNKING_MODES, CHUNKING_DEFAULT_CHARS } from './constants.js';
+import {
+  CHUNKING_MODES,
+  CHUNKING_DEFAULT_CHARS,
+  resolveReadingFilters,
+} from './constants.js';
 
 /**
  * Splits text into configurable speakable chunks:
@@ -35,22 +39,43 @@ export function normalizeTextForSpeech(text) {
 /**
  * Formats a display chunk into clean spoken text for neural & browser TTS engines
  * (without altering the display chunk used for DOM highlighting).
+ * Honors active US-13 reading verbosity filters (stripEmojis, stripHashtags, shortenUrls).
  */
-export function formatTextForSpeech(text) {
+export function formatTextForSpeech(text, options = null) {
   if (!text) return '';
+  const filters = resolveReadingFilters(options);
   let out = normalizeTextForSpeech(text);
 
-  // Replace bare URLs with a concise spoken hostname ("link to x.com") so
-  // 19-digit tweet IDs and query strings aren't read aloud digit-by-digit.
-  out = out.replace(BARE_URL_PATTERN, (rawUrl) => {
-    const trailingMatch = rawUrl.match(/[.,;:!?)\]"'”’]+$/);
-    const trailing = trailingMatch ? trailingMatch[0] : '';
-    const cleanUrl = trailing ? rawUrl.slice(0, -trailing.length) : rawUrl;
-    const hostMatch = cleanUrl.match(/^https?:\/\/(?:www\.)?([^/?#]+)/i);
-    if (!hostMatch) return rawUrl;
-    const host = hostMatch[1].toLowerCase();
-    return `link to ${host}${trailing}`;
-  });
+  // Replace bare URLs with a concise spoken hostname ("link to x.com") when enabled
+  if (filters.shortenUrls !== false) {
+    out = out.replace(BARE_URL_PATTERN, (rawUrl) => {
+      const trailingMatch = rawUrl.match(/[.,;:!?)\]"'”’]+$/);
+      const trailing = trailingMatch ? trailingMatch[0] : '';
+      const cleanUrl = trailing ? rawUrl.slice(0, -trailing.length) : rawUrl;
+      const hostMatch = cleanUrl.match(/^https?:\/\/(?:www\.)?([^/?#]+)/i);
+      if (!hostMatch) return rawUrl;
+      const host = hostMatch[1].toLowerCase();
+      return `link to ${host}${trailing}`;
+    });
+  }
+
+  // Strip pictographic emojis so TTS doesn't speak "fishing pole" for 🎣
+  if (filters.stripEmojis) {
+    out = out
+      .replace(
+        /(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}(?:\uFE0F|\uFE0E|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/gu,
+        ' '
+      )
+      .replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, ' ')
+      .replace(/[\uFE0E\uFE0F]/g, '');
+  }
+
+  // Clean trailing hashtag clusters (#movie #friscoking) and inline # prefixes (#harrypotter -> harrypotter)
+  if (filters.stripHashtags) {
+    out = out
+      .replace(/(?:^|\s)(?:#[A-Za-z][A-Za-z0-9_]*)(?:\s+#[A-Za-z][A-Za-z0-9_]*)*(?=\s*$)/gm, '')
+      .replace(/(^|[\s(\[{"'“‘])#([A-Za-z][A-Za-z0-9_]*)/g, '$1$2');
+  }
 
   // Normalize Unicode minus U+2212 ("−") so Kokoro doesn't silently drop it
   out = out

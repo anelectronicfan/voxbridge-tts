@@ -8,21 +8,91 @@
  * sidebars, citations, icon ligatures, and boilerplate.
  */
 
+import { resolveReadingFilters } from '../shared/constants.js';
+
 const EXCLUDED_TAGS = new Set([
   'SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'CANVAS',
-  'NAV', 'FOOTER', 'HEADER', 'ASIDE', 'BUTTON', 'INPUT', 'SELECT',
-  'TEXTAREA', 'MENU', 'DIALOG', 'TEMPLATE', 'OPTION', 'DATALIST', 'IMG',
-  'AUDIO', 'VIDEO', 'SOURCE', 'TRACK', 'MAP', 'AREA', 'PROGRESS', 'METER',
-  'FIGURE', 'FIGCAPTION',
+  'INPUT', 'SELECT', 'TEXTAREA', 'MENU', 'DIALOG', 'TEMPLATE', 'OPTION', 'DATALIST',
+  'IMG', 'AUDIO', 'VIDEO', 'SOURCE', 'TRACK', 'MAP', 'AREA', 'PROGRESS', 'METER',
   // Embedded video & forum action/chrome custom elements
   'VIDEO-VOYAGER',
   'SHREDDIT-COMMENT-ACTION-ROW', 'SHREDDIT-POST-FLAIR',
   'SHREDDIT-POST-OVERFLOW-MENU', 'SHREDDIT-POST-SHARE-BUTTON',
   'SHREDDIT-COMMENTS-SORT-DROPDOWN', 'SHREDDIT-COMPOSER',
-  'COMMENT-BODY-HEADER', 'FACEPLATE-NUMBER', 'FACEPLATE-TIMEAGO',
+  'COMMENT-BODY-HEADER',
   'REDDIT-HEADER-LARGE', 'REDDIT-SIDEBAR-NAV',
   'LEFT-NAV-TOP-SECTION', 'FLEX-LEFT-NAV-CONTAINER',
 ]);
+
+const LANDMARK_CHROME_TAGS = new Set(['NAV', 'FOOTER', 'HEADER', 'ASIDE']);
+const FIGURE_TAGS = new Set(['FIGURE', 'FIGCAPTION']);
+
+const SOCIAL_METRIC_TAGS = new Set([
+  'FACEPLATE-NUMBER', 'FACEPLATE-TIMEAGO',
+  'REEL-ACTION-BAR-VIEW-MODEL', 'LIKE-BUTTON-VIEW-MODEL', 'DISLIKE-BUTTON-VIEW-MODEL',
+  'YTD-COMMENT-ACTION-BUTTONS-RENDERER', 'YTD-COMMENT-ENGAGEMENT-BAR',
+  'YTD-MENU-RENDERER', 'YT-BUTTON-VIEW-MODEL', 'YTD-SUBSCRIBE-BUTTON-RENDERER',
+]);
+
+const SOCIAL_METRIC_CLASSES = new Set([
+  'score', 'tagline', 'subtext', 'subline', 'comhead', 'published-time-text',
+  'ytd-comment-action-buttons-renderer',
+]);
+
+const YOUTUBE_METRIC_IDS = new Set([
+  'actions', 'like-button', 'dislike-button', 'comments-button', 'share-button',
+  'remix-button', 'pivot-button', 'menu-button', 'vote-count-middle', 'action-buttons',
+  'published-time-text', 'reply-button-end', 'more-replies', 'less-replies',
+  'subscribe-button', 'sponsor-button', 'simple-box',
+]);
+
+const FIGURE_CLASSES = new Set(['thumb', 'thumbcaption', 'tmulti', 'gallery']);
+
+function getReadingFilters(options = null) {
+  if (typeof resolveReadingFilters === 'function') {
+    return resolveReadingFilters(options);
+  }
+  const src = options && typeof options === 'object' ? options : {};
+  const profile = src.readingProfile || src.profile || 'clean';
+  const presets = {
+    clean: {
+      stripEmojis: true,
+      stripHashtags: true,
+      stripSocialMetrics: true,
+      stripFiguresAndCaptions: true,
+      shortenUrls: true,
+      includeUiControls: false,
+    },
+    social: {
+      stripEmojis: true,
+      stripHashtags: false,
+      stripSocialMetrics: false,
+      stripFiguresAndCaptions: true,
+      shortenUrls: true,
+      includeUiControls: false,
+    },
+    accessibility: {
+      stripEmojis: false,
+      stripHashtags: false,
+      stripSocialMetrics: false,
+      stripFiguresAndCaptions: false,
+      shortenUrls: false,
+      includeUiControls: true,
+    },
+  };
+  const base = presets[profile] || presets.clean;
+  const nested = src.readingFilters && typeof src.readingFilters === 'object' ? src.readingFilters : {};
+  const pick = (k) => (typeof src[k] === 'boolean' ? src[k] : typeof nested[k] === 'boolean' ? nested[k] : base[k]);
+  return {
+    profile: presets[profile] ? profile : 'clean',
+    stripEmojis: pick('stripEmojis'),
+    stripHashtags: pick('stripHashtags'),
+    stripSocialMetrics: pick('stripSocialMetrics'),
+    stripFiguresAndCaptions: pick('stripFiguresAndCaptions'),
+    shortenUrls: pick('shortenUrls'),
+    includeUiControls: pick('includeUiControls'),
+  };
+}
 
 const EXCLUDED_ROLES = new Set([
   'navigation', 'banner', 'contentinfo', 'complementary', 'menu', 'menubar',
@@ -81,10 +151,10 @@ const HARD_EXCLUDED_CLASSES = new Set([
   'mw-references-wrap', 'mw-cite-backlink', 'infobox', 'portable-infobox',
   'navbox', 'vertical-navbox', 'sistersitebox', 'authority-control',
   'reflist', 'references', 'hatnote', 'dablink', 'rellink',
-  'ambox', 'ombox', 'cmbox', 'tmbox', 'mbox-small', 'metadata',
+  'ambox', 'ombox', 'cmbox', 'tmbox', 'mbox-small',
   'shortdescription', 'noprint', 'printfooter', 'catlinks', 'toc',
-  'vector-toc', 'vector-page-toolbar', 'thumb', 'thumbcaption', 'tmulti',
-  'gallery', 'page-header__meta', 'page-header__actions',
+  'vector-toc', 'vector-page-toolbar',
+  'page-header__meta', 'page-header__actions',
   'page-header__categories', 'page-footer', 'fandom-sticky-header',
   'global-navigation', 'notifications-placeholder',
   'wds-banner-notification__container', 'WikiaRail', 'page__right-rail',
@@ -94,12 +164,12 @@ const HARD_EXCLUDED_CLASSES = new Set([
   'theme-doc-version-badge', 'theme-doc-toc-mobile', 'table-of-contents',
   'rst-versions',
   // Forums & imageboards (Old Reddit, 4chan, Hacker News)
-  'side', 'midcol', 'rank', 'score', 'domain', 'tagline', 'flat-list',
+  'side', 'midcol', 'rank', 'domain', 'flat-list',
   'panestack-title', 'menuarea', 'morechildren', 'usertext-edit',
   'footer-parent', 'boardBanner', 'navLinks', 'bottomCtrl', 'postInfoM',
   'sideArrows', 'fileText', 'nameBlock', 'dateTime', 'postNum',
   'postMenuBtn', 'backlink', 'quotelink', 'deadlink', 'pagetop', 'sitebit',
-  'subtext', 'subline', 'comhead', 'yclinks', 'morelink', 'votelinks',
+  'yclinks', 'morelink', 'votelinks',
   // Long-form reading (AO3, Substack, Medium)
   'landmark', 'kudos', 'feedback', 'speechify-ignore',
   'subscription-widget-wrap', 'subscription-widget-wrap-editor',
@@ -145,6 +215,9 @@ const UI_BUTTON_ARIA_PATTERN =
 const WIKI_END_MATTER_HEADINGS =
   /^(?:see\s+also|notes|references|notes\s+and\s+references|citations|bibliography|further\s+reading|external\s+links|works\s+cited|footnotes)$/i;
 
+const YOUTUBE_METRIC_NOISE_LINE =
+  /^(?:(?:\d[\d.,]*\s*[KMB]?)|(?:save|share|remix|like|dislike|subscribe|subscribed|reply|replies|comments?|sort\s+by|add\s+a\s+comment(?:\.\.\.|…)?|top\s+comments|newest\s+first|show\s+more|read\s+more)|(?:\d+\s+(?:sec(?:ond)?|min(?:ute)?|hour|day|week|month|year)s?\s+ago(?:\s*\(edited\))?)|(?:\d[\d.,]*\s*[KMB]?\s+(?:repl(?:y|ies)|likes?|comments?)))$/i;
+
 function getElementClassString(el) {
   if (!el || el.nodeType !== 1) return '';
   if (typeof el.className === 'string') return el.className;
@@ -177,7 +250,7 @@ function getComputedStyleCached(el, cache) {
 function getComposedChildren(node) {
   if (!node) return [];
   if (node.nodeType === 1) {
-    if (node.id === 'voxbridge-player-host') return [];
+    if (node.id === 'voxbridge-player-host' || node.id === 'voxbridge-section-overlay') return [];
     if (node.tagName === 'SLOT' && typeof node.assignedNodes === 'function') {
       const assigned = node.assignedNodes({ flatten: true });
       if (assigned && assigned.length > 0) return assigned;
@@ -263,6 +336,16 @@ function isDuckDuckGoPage() {
 function isYahooSearchPage() {
   const { host } = getPageHostAndPath();
   return /(^|\.)search\.yahoo\.com$/i.test(host);
+}
+
+function isYouTubePage() {
+  const { host } = getPageHostAndPath();
+  return /(^|\.)youtube\.com$/i.test(host);
+}
+
+function isYouTubeShortsPage() {
+  const { host, path } = getPageHostAndPath();
+  return /(^|\.)youtube\.com$/i.test(host) && /^\/shorts\b/i.test(path);
 }
 
 function isGoogleAiMarker(el) {
@@ -391,18 +474,59 @@ function isEmbeddedYoutubeCard(el, root = null) {
   return false;
 }
 
-function isElementExcluded(el, { isGoogleSearch = false, root = null } = {}) {
+function isElementExcluded(
+  el,
+  {
+    isGoogleSearch = false,
+    isYouTube = false,
+    root = null,
+    explicitSection = false,
+    filters = null,
+  } = {}
+) {
   if (!el || el.nodeType !== 1) return true;
-  if (el.id === 'voxbridge-player-host') return true;
+  if (el.id === 'voxbridge-player-host' || el.id === 'voxbridge-section-overlay') return true;
   if (EXCLUDED_TAGS.has(el.tagName)) return true;
+
+  const activeFilters = filters || getReadingFilters();
+
+  if (el.tagName === 'BUTTON' && !activeFilters.includeUiControls) {
+    return true;
+  }
+
+  if (FIGURE_TAGS.has(el.tagName) && activeFilters.stripFiguresAndCaptions) {
+    return true;
+  }
+
+  if (SOCIAL_METRIC_TAGS.has(el.tagName) && activeFilters.stripSocialMetrics && !activeFilters.includeUiControls) {
+    return true;
+  }
+
+  // Skip inactive virtualized YouTube Shorts when an active Short exists
+  if (
+    isYouTube &&
+    el.tagName === 'YTD-REEL-VIDEO-RENDERER' &&
+    el !== root &&
+    el.getAttribute('is-active') === null &&
+    el.parentElement?.querySelector?.('ytd-reel-video-renderer[is-active]')
+  ) {
+    return true;
+  }
+
+  if (LANDMARK_CHROME_TAGS.has(el.tagName) && el !== root && !explicitSection) {
+    return true;
+  }
 
   if (el.tagName === 'FORM' && !isContentFormWrapper(el)) {
     return true;
   }
 
   if (el !== root && el.id) {
-    if (HARD_EXCLUDED_IDS.has(el.id)) return true;
+    if (!explicitSection && HARD_EXCLUDED_IDS.has(el.id)) return true;
     if (isGoogleSearch && GOOGLE_CHROME_IDS.has(el.id)) return true;
+    if (isYouTube && activeFilters.stripSocialMetrics && !activeFilters.includeUiControls && YOUTUBE_METRIC_IDS.has(el.id)) {
+      return true;
+    }
   }
 
   const slotAttr = el.getAttribute('slot');
@@ -428,10 +552,12 @@ function isElementExcluded(el, { isGoogleSearch = false, root = null } = {}) {
   const role = (el.getAttribute('role') || '').toLowerCase();
   if (role) {
     if (role === 'complementary') {
-      if (!isGoogleAiMarker(el) && el !== root) return true;
+      if (!isGoogleAiMarker(el) && el !== root && !explicitSection) return true;
+    } else if (role === 'navigation' || role === 'banner' || role === 'contentinfo') {
+      if (el !== root && !explicitSection) return true;
     } else if (EXCLUDED_ROLES.has(role)) {
-      return true;
-    } else if (role === 'button' && isExcludedRoleButton(el)) {
+      if (el !== root) return true;
+    } else if (role === 'button' && !activeFilters.includeUiControls && isExcludedRoleButton(el)) {
       return true;
     }
   }
@@ -440,13 +566,20 @@ function isElementExcluded(el, { isGoogleSearch = false, root = null } = {}) {
     const tokens = getClassTokens(el);
     if (tokens.length > 0) {
       for (const tok of tokens) {
-        if (HARD_EXCLUDED_CLASSES.has(tok)) return true;
+        if (!explicitSection && HARD_EXCLUDED_CLASSES.has(tok)) return true;
+        if (activeFilters.stripFiguresAndCaptions && FIGURE_CLASSES.has(tok)) return true;
+        if (activeFilters.stripSocialMetrics && !activeFilters.includeUiControls && SOCIAL_METRIC_CLASSES.has(tok)) {
+          return true;
+        }
       }
       // Tag-specific / compound hard exclusions
       if (el.tagName === 'SUP' && tokens.includes('reference')) return true;
+      if (el.tagName === 'TABLE' && tokens.includes('metadata')) return true;
       if (el.tagName === 'DL' && tokens.includes('work') && tokens.includes('meta')) return true;
       if (tokens.includes('dd') && tokens.includes('Ad')) return true;
-      if (tokens.includes('reply') && !tokens.includes('post') && (el.textContent || '').trim().length < 24) return true;
+      if (tokens.includes('reply') && !tokens.includes('post') && (el.textContent || '').trim().length < 24 && !activeFilters.includeUiControls) {
+        return true;
+      }
       if (tokens.includes('summary')) {
         const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
         const isChanContext =
@@ -598,7 +731,7 @@ function querySelectorAllDeep(root, selector) {
     if (typeof container.querySelectorAll === 'function') {
       try {
         for (const match of container.querySelectorAll(selector)) {
-          if (match.id !== 'voxbridge-player-host') {
+          if (match.id !== 'voxbridge-player-host' && match.id !== 'voxbridge-section-overlay') {
             results.push(match);
           }
         }
@@ -612,7 +745,7 @@ function querySelectorAllDeep(root, selector) {
         ? container.querySelectorAll('*')
         : [];
     for (const el of elements) {
-      if (el.id === 'voxbridge-player-host') continue;
+      if (el.id === 'voxbridge-player-host' || el.id === 'voxbridge-section-overlay') continue;
       if (el.shadowRoot) {
         visit(el.shadowRoot);
       }
@@ -623,7 +756,7 @@ function querySelectorAllDeep(root, selector) {
   return results;
 }
 
-function getCleanTextLength(root, styleCache, isGoogleSearch, limit = Infinity) {
+function getCleanTextLength(root, styleCache, isGoogleSearch, limit = Infinity, extraOpts = {}) {
   let len = 0;
 
   const walk = (node) => {
@@ -634,7 +767,7 @@ function getCleanTextLength(root, styleCache, isGoogleSearch, limit = Infinity) 
       return;
     }
     if (node.nodeType === 1) {
-      if (isElementExcluded(node, { isGoogleSearch, root })) return;
+      if (isElementExcluded(node, { isGoogleSearch, root, ...extraOpts })) return;
       if (!isElementVisible(node, styleCache)) return;
       for (const child of getComposedChildren(node)) {
         walk(child);
@@ -923,7 +1056,320 @@ export function findMainContentRoot(styleCache = new WeakMap()) {
     if (chosen) return chosen;
   }
 
+  // 9. YouTube Shorts (ytd-shorts / #shorts-container / #anchored-panel)
+  if (isYouTubeShortsPage()) {
+    const ytShortsRoot = pickFirstValidRoot(
+      [
+        document.querySelector('ytd-shorts'),
+        document.getElementById('shorts-container'),
+        document.getElementById('anchored-panel'),
+        document.querySelector('ytd-reel-video-renderer[is-active]'),
+      ],
+      styleCache,
+      false,
+      20
+    );
+    if (ytShortsRoot) return ytShortsRoot;
+  }
+
   return findBestScoredRoot(styleCache, false);
+}
+
+function truncateSectionLabel(label, maxLen = 24) {
+  const clean = String(label || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return 'Section';
+  return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trim()}…` : clean;
+}
+
+function inferSectionLabel(el, kind = 'section', styleCache = new WeakMap()) {
+  if (!el || el.nodeType !== 1) return 'Section';
+  if (el.id === 'anchored-panel' || hasClass(el, 'anchored-panel')) return 'Comments';
+  if (
+    el.id === 'comments' ||
+    el.tagName === 'YTD-COMMENTS' ||
+    el.tagName === 'SHREDDIT-COMMENT-TREE' ||
+    hasClass(el, 'commentarea') ||
+    hasClass(el, 'comments-section')
+  ) {
+    return 'Comments';
+  }
+  if (el.tagName === 'YTD-REEL-VIDEO-RENDERER' || el.id === 'shorts-container' || el.tagName === 'YTD-SHORTS') {
+    return 'Short Info';
+  }
+  if (el.id === 'vector-toc' || hasClass(el, 'vector-toc') || el.id === 'toc') {
+    return 'Contents';
+  }
+  if (hasClass(el, 'infobox') || hasClass(el, 'portable-infobox')) {
+    return 'Infobox';
+  }
+  if (hasClass(el, 'thread')) {
+    const subj = el.querySelector?.('.subject');
+    const subjText = subj ? (subj.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    return subjText ? truncateSectionLabel(subjText) : 'Thread';
+  }
+  if (hasClass(el, 'board') && el.querySelectorAll?.('.thread')?.length > 1) {
+    return 'All Threads';
+  }
+  if (isGoogleAiMarker(el)) return 'AI Overview';
+  if (hasClass(el, 'mw-parser-output')) return 'Article';
+  if (el.id === 'guide' || el.id === 'guide-content' || el.tagName === 'YTD-GUIDE-RENDERER') {
+    return 'Navigation';
+  }
+
+  const ariaLabel = (el.getAttribute?.('aria-label') || '').trim();
+  if (ariaLabel && ariaLabel.length <= 32) {
+    return truncateSectionLabel(ariaLabel);
+  }
+
+  const heading = el.querySelector?.('h1, h2, h3, [role="heading"]');
+  if (heading && isElementChainVisible(heading, el, styleCache)) {
+    const hTxt = (heading.textContent || '').replace(/\s+/g, ' ').trim();
+    if (hTxt && hTxt.length >= 2 && hTxt.length <= 36) {
+      return truncateSectionLabel(hTxt);
+    }
+  }
+
+  const fallbacks = {
+    main: 'Main Content',
+    comments: 'Comments',
+    nav: 'Navigation',
+    sidebar: 'Sidebar',
+    thread: 'Thread',
+    section: 'Section',
+  };
+  return fallbacks[kind] || 'Section';
+}
+
+function classifySectionContainer(el) {
+  if (!el || el.nodeType !== 1) return null;
+  const tag = el.tagName;
+  const role = (el.getAttribute?.('role') || '').toLowerCase();
+
+  if (
+    el.id === 'anchored-panel' ||
+    hasClass(el, 'anchored-panel') ||
+    el.id === 'comments' ||
+    tag === 'YTD-COMMENTS' ||
+    tag === 'SHREDDIT-COMMENT-TREE' ||
+    hasClass(el, 'commentarea') ||
+    hasClass(el, 'comments-section')
+  ) {
+    return 'comments';
+  }
+  if (
+    el.id === 'guide-content' ||
+    el.id === 'guide' ||
+    tag === 'YTD-GUIDE-RENDERER' ||
+    el.id === 'vector-toc' ||
+    hasClass(el, 'vector-toc') ||
+    el.id === 'toc' ||
+    el.id === 'left-sidebar-container' ||
+    tag === 'NAV' ||
+    role === 'navigation'
+  ) {
+    return 'nav';
+  }
+  if (
+    hasClass(el, 'infobox') ||
+    hasClass(el, 'portable-infobox') ||
+    el.id === 'right-sidebar-container' ||
+    hasClass(el, 'side') ||
+    tag === 'ASIDE' ||
+    role === 'complementary'
+  ) {
+    return 'sidebar';
+  }
+  if (hasClass(el, 'thread')) {
+    return 'thread';
+  }
+  if (
+    tag === 'YTD-REEL-VIDEO-RENDERER' ||
+    isGoogleAiMarker(el) ||
+    hasClass(el, 'mw-parser-output') ||
+    el.id === 'workskin' ||
+    tag === 'MAIN' ||
+    role === 'main'
+  ) {
+    return 'main';
+  }
+  if (tag === 'ARTICLE' || role === 'article' || tag === 'SECTION' || role === 'region') {
+    return 'section';
+  }
+  return null;
+}
+
+/**
+ * Resolves the nearest meaningful page section container around a right-clicked target element.
+ * Supports YouTube Shorts `div#anchored-panel`, navigation/sidebars, 4chan `.thread`,
+ * semantic landmarks (`<article>`, `<aside>`, `<nav>`, `<section>`), and prose blocks.
+ */
+export function resolveSectionFromTarget(targetEl, styleCache = new WeakMap()) {
+  const body = document.body;
+  if (!targetEl) {
+    const mainRoot = findMainContentRoot(styleCache);
+    return {
+      element: mainRoot,
+      label: inferSectionLabel(mainRoot, 'main', styleCache),
+      kind: 'main',
+    };
+  }
+
+  let cur = targetEl.nodeType === 1 ? targetEl : getComposedParent(targetEl);
+  let fallbackBlock = null;
+
+  while (cur && cur !== body && cur !== document.documentElement) {
+    if (cur.nodeType === 1 && cur.id !== 'voxbridge-player-host' && cur.id !== 'voxbridge-section-overlay') {
+      const kind = classifySectionContainer(cur);
+      if (kind) {
+        return {
+          element: cur,
+          label: inferSectionLabel(cur, kind, styleCache),
+          kind,
+        };
+      }
+      if (!fallbackBlock && isBlockElement(cur, styleCache)) {
+        const len = getCleanTextLength(cur, styleCache, isGoogleSearchPage(), 40, { explicitSection: true });
+        if (len >= 20) {
+          fallbackBlock = cur;
+        }
+      }
+    }
+    cur = getComposedParent(cur);
+  }
+
+  if (fallbackBlock) {
+    return {
+      element: fallbackBlock,
+      label: inferSectionLabel(fallbackBlock, 'section', styleCache),
+      kind: 'section',
+    };
+  }
+
+  const mainRoot = findMainContentRoot(styleCache);
+  return {
+    element: mainRoot,
+    label: inferSectionLabel(mainRoot, 'main', styleCache),
+    kind: 'main',
+  };
+}
+
+/**
+ * Detects visible, distinct, readable regions on the current page for the HUD Section Switcher.
+ */
+export function detectPageSections(styleCache = new WeakMap(), options = {}) {
+  const body = document.body;
+  if (!body) return [];
+
+  const isGoogleSearch = isGoogleSearchPage();
+  const isYouTube = isYouTubePage();
+  const filters = getReadingFilters(options);
+  const sections = [];
+  const seenElements = new Set();
+
+  const tryAdd = (el, kind, customLabel = null) => {
+    if (!el || el.nodeType !== 1 || el === body || el === document.documentElement) return;
+    if (el.id === 'voxbridge-player-host' || el.id === 'voxbridge-section-overlay') return;
+    if (seenElements.has(el)) return;
+    if (!isElementChainVisible(el, body, styleCache)) return;
+
+    const minChars = kind === 'nav' || kind === 'sidebar' ? 12 : 20;
+    const len = getCleanTextLength(el, styleCache, isGoogleSearch, minChars + 10, {
+      isYouTube,
+      explicitSection: kind !== 'main',
+      filters,
+    });
+    if (len < minChars) return;
+
+    seenElements.add(el);
+    const label = customLabel ? truncateSectionLabel(customLabel) : inferSectionLabel(el, kind, styleCache);
+    sections.push({
+      id: `sec-${sections.length}`,
+      label,
+      element: el,
+      kind,
+    });
+  };
+
+  // 1. Primary / Main section (with site-aware splits for Shorts, 4chan multi-thread, Reddit)
+  if (isYouTubeShortsPage()) {
+    const activeShort =
+      document.querySelector('ytd-reel-video-renderer[is-active]') ||
+      document.querySelector('ytd-reel-video-renderer') ||
+      document.getElementById('shorts-container');
+    if (activeShort) tryAdd(activeShort, 'main', 'Short Info');
+    const anchoredPanel = document.getElementById('anchored-panel') || document.querySelector('.anchored-panel');
+    if (anchoredPanel) tryAdd(anchoredPanel, 'comments', 'Comments');
+  } else {
+    const mainRoot = findMainContentRoot(styleCache);
+    if (mainRoot && mainRoot !== body) {
+      tryAdd(mainRoot, 'main');
+    }
+  }
+
+  // 4chan board index: expose individual visible threads alongside All Threads
+  const delform = document.getElementById('delform');
+  if (delform) {
+    const threads = delform.querySelectorAll('.thread');
+    if (threads.length > 1) {
+      for (const th of threads.slice(0, 3)) {
+        tryAdd(th, 'thread');
+      }
+    }
+  }
+
+  // 2. Comments panels (YouTube Shorts/Watch, Reddit, generic)
+  const commentSelectors = [
+    '#anchored-panel',
+    '.anchored-panel',
+    'ytd-comments',
+    '#comments',
+    'shreddit-comment-tree',
+    '.commentarea',
+    '.comments-section',
+  ];
+  for (const el of querySelectorAllDeep(body, commentSelectors.join(', '))) {
+    tryAdd(el, 'comments', 'Comments');
+    if (sections.length >= 8) break;
+  }
+
+  // 3. Navigation & TOC sidebars (YouTube guide, Wikipedia TOC, Reddit left sidebar, <nav>)
+  const navSelectors = [
+    'ytd-guide-renderer',
+    '#guide-content',
+    '#guide',
+    '#vector-toc',
+    '.vector-toc',
+    '#toc',
+    '#left-sidebar-container',
+    'nav',
+    '[role="navigation"]',
+  ];
+  for (const el of querySelectorAllDeep(body, navSelectors.join(', '))) {
+    if (sections.length >= 8) break;
+    // Skip tiny breadcrumb/pagination navs
+    const alreadyCovered = sections.some((s) => s.kind === 'nav' && (containsComposed(s.element, el) || containsComposed(el, s.element)));
+    if (alreadyCovered) continue;
+    tryAdd(el, 'nav');
+  }
+
+  // 4. Complementary sidebars / Infoboxes
+  const sidebarSelectors = [
+    '.infobox',
+    '.portable-infobox',
+    '#right-sidebar-container',
+    '.side',
+    'aside',
+    '[role="complementary"]',
+  ];
+  for (const el of querySelectorAllDeep(body, sidebarSelectors.join(', '))) {
+    if (sections.length >= 8) break;
+    if (isGoogleSearch && el.getAttribute?.('data-subtree') === 'aimhl') continue;
+    const alreadyCovered = sections.some((s) => s.kind === 'sidebar' && (containsComposed(s.element, el) || containsComposed(el, s.element)));
+    if (alreadyCovered) continue;
+    tryAdd(el, 'sidebar');
+  }
+
+  return sections.slice(0, 8);
 }
 
 function isSiteLogoOrSidebarH1(h1) {
@@ -972,7 +1418,7 @@ function rootStartsWithHeading(root, styleCache, { isGoogleSearch = false } = {}
   return false;
 }
 
-function extractCleanElementText(el, styleCache, isGoogleSearch) {
+function extractCleanElementText(el, styleCache, isGoogleSearch, extraOpts = {}) {
   const parts = [];
   const collect = (node) => {
     if (!node) return;
@@ -981,7 +1427,7 @@ function extractCleanElementText(el, styleCache, isGoogleSearch) {
       return;
     }
     if (node.nodeType !== 1) return;
-    if (isElementExcluded(node, { isGoogleSearch })) return;
+    if (isElementExcluded(node, { isGoogleSearch, ...extraOpts })) return;
     if (!isElementVisible(node, styleCache)) return;
     for (const child of getComposedChildren(node)) {
       collect(child);
@@ -991,7 +1437,7 @@ function extractCleanElementText(el, styleCache, isGoogleSearch) {
   return parts.join('').replace(/\s+/g, ' ').trim();
 }
 
-function isWikipediaEndMatterHeading(el, styleCache, isGoogleSearch) {
+function isWikipediaEndMatterHeading(el, styleCache, isGoogleSearch, extraOpts = {}) {
   if (!el || el.nodeType !== 1) return false;
   let headingEl = null;
   if (el.tagName === 'H2') {
@@ -1003,52 +1449,60 @@ function isWikipediaEndMatterHeading(el, styleCache, isGoogleSearch) {
     headingEl = el.querySelector('h2') || el;
   }
   if (!headingEl) return false;
-  const headingText = extractCleanElementText(headingEl, styleCache, isGoogleSearch);
+  const headingText = extractCleanElementText(headingEl, styleCache, isGoogleSearch, extraOpts);
   return Boolean(headingText && WIKI_END_MATTER_HEADINGS.test(headingText));
 }
 
-export function extractReadablePageText() {
-  const styleCache = new WeakMap();
+export function extractReadableFromRoot(root, options = {}) {
+  const styleCache = options.styleCache || new WeakMap();
   const isGoogleSearch = isGoogleSearchPage();
-  const root = findMainContentRoot(styleCache);
+  const isYouTube = isYouTubePage();
+  const explicitSection = Boolean(options.explicitSection);
+  const filters = getReadingFilters(options);
+  const excludeOpts = { isGoogleSearch, isYouTube, root, explicitSection, filters };
+
+  if (!root) {
+    return { text: '', root: document.body };
+  }
+
   const isMediaWikiRoot =
-    hasClass(root, 'mw-parser-output') ||
-    Boolean(typeof root?.querySelector === 'function' && root.querySelector('.mw-parser-output'));
+    !explicitSection &&
+    (hasClass(root, 'mw-parser-output') ||
+      Boolean(typeof root?.querySelector === 'function' && root.querySelector('.mw-parser-output')));
   const blocks = [];
 
-  const rootHasExtractedH1 = Boolean(
-    findFirstVisibleH1(root, styleCache, { checkExcludedAncestors: true, isGoogleSearch })
-  );
-  const rootHasAnyHeading = rootHasExtractedH1 || rootStartsWithHeading(root, styleCache, { isGoogleSearch });
+  if (!explicitSection) {
+    const rootHasExtractedH1 = Boolean(
+      findFirstVisibleH1(root, styleCache, { checkExcludedAncestors: true, isGoogleSearch })
+    );
+    const rootHasAnyHeading = rootHasExtractedH1 || rootStartsWithHeading(root, styleCache, { isGoogleSearch });
 
-  // Prefer explicit #firstHeading (Wikipedia/Fandom) or non-chrome visible <h1>
-  // (including an <h1> trapped inside an excluded <header> within root, as on Docusaurus/Wikipedia)
-  let titleToPrepend = '';
-  const firstHeading = document.getElementById('firstHeading');
-  if (firstHeading && isElementChainVisible(firstHeading, document.body, styleCache)) {
-    titleToPrepend = extractCleanElementText(firstHeading, styleCache, isGoogleSearch);
-  }
-  if (!titleToPrepend && !rootHasExtractedH1) {
-    // Check for an <h1> inside root trapped under an excluded <header> first
-    titleToPrepend = findFirstVisibleH1(root, styleCache, {
-      checkExcludedAncestors: false,
-      skipChromeH1: true,
-      isGoogleSearch,
-    });
-  }
-  if (!titleToPrepend && !rootHasAnyHeading) {
-    titleToPrepend = findFirstVisibleH1(document.body || document, styleCache, {
-      checkExcludedAncestors: false,
-      skipChromeH1: true,
-      isGoogleSearch,
-    });
-  }
+    let titleToPrepend = '';
+    const firstHeading = document.getElementById('firstHeading');
+    if (firstHeading && isElementChainVisible(firstHeading, document.body, styleCache)) {
+      titleToPrepend = extractCleanElementText(firstHeading, styleCache, isGoogleSearch, excludeOpts);
+    }
+    if (!titleToPrepend && !rootHasExtractedH1) {
+      titleToPrepend = findFirstVisibleH1(root, styleCache, {
+        checkExcludedAncestors: false,
+        skipChromeH1: true,
+        isGoogleSearch,
+      });
+    }
+    if (!titleToPrepend && !rootHasAnyHeading) {
+      titleToPrepend = findFirstVisibleH1(document.body || document, styleCache, {
+        checkExcludedAncestors: false,
+        skipChromeH1: true,
+        isGoogleSearch,
+      });
+    }
 
-  if (titleToPrepend && !rootHasExtractedH1) {
-    blocks.push(titleToPrepend);
-  } else if (!titleToPrepend && !isGoogleSearch && !rootHasAnyHeading) {
-    const docTitle = (document.title || '').trim();
-    if (docTitle) blocks.push(docTitle);
+    if (titleToPrepend && !rootHasExtractedH1) {
+      blocks.push(titleToPrepend);
+    } else if (!titleToPrepend && !isGoogleSearch && !isYouTube && !rootHasAnyHeading) {
+      const docTitle = (document.title || '').trim();
+      if (docTitle) blocks.push(docTitle);
+    }
   }
 
   let inlineParts = [];
@@ -1065,6 +1519,14 @@ export function extractReadablePageText() {
     pendingSpace = false;
     if (!text) return;
     if (RAW_MARKDOWN_NOISE_PATTERN.test(text)) return;
+    if (
+      isYouTube &&
+      filters.stripSocialMetrics &&
+      !filters.includeUiControls &&
+      YOUTUBE_METRIC_NOISE_LINE.test(text)
+    ) {
+      return;
+    }
     if (text.length >= 2 || (text.length === 1 && /[A-Za-z0-9]/.test(text))) {
       blocks.push(text);
     }
@@ -1095,13 +1557,13 @@ export function extractReadablePageText() {
 
     if (node.nodeType !== 1) return;
 
-    if (isMediaWikiRoot && node !== root && isWikipediaEndMatterHeading(node, styleCache, isGoogleSearch)) {
+    if (isMediaWikiRoot && node !== root && isWikipediaEndMatterHeading(node, styleCache, isGoogleSearch, excludeOpts)) {
       flushInline();
       stopWalking = true;
       return;
     }
 
-    if (isElementExcluded(node, { isGoogleSearch, root })) {
+    if (isElementExcluded(node, excludeOpts)) {
       if (inlineParts.length > 0) pendingSpace = true;
       return;
     }
@@ -1111,8 +1573,8 @@ export function extractReadablePageText() {
       return;
     }
 
-    if (node !== root && isNoiseClassOrId(node)) {
-      const cleanLen = getCleanTextLength(node, styleCache, isGoogleSearch, 650);
+    if (!explicitSection && node !== root && isNoiseClassOrId(node)) {
+      const cleanLen = getCleanTextLength(node, styleCache, isGoogleSearch, 650, excludeOpts);
       if (cleanLen < 600) {
         if (inlineParts.length > 0) pendingSpace = true;
         return;
@@ -1121,7 +1583,6 @@ export function extractReadablePageText() {
 
     if (node.tagName === 'BR') {
       if (inTextLayer) {
-        // PDF.js soft line wrap: de-hyphenate line-end hyphen or join with a space
         if (inlineParts.length > 0) {
           const lastIdx = inlineParts.length - 1;
           if (/[A-Za-z]-$/.test(inlineParts[lastIdx])) {
@@ -1154,7 +1615,6 @@ export function extractReadablePageText() {
       const prevPartsLen = inlineParts.length;
       walk(child, nextInTextLayer);
       if (stopWalking) break;
-      // PDF.js places adjacent textLayer <span> tokens via CSS coordinates without whitespace text nodes
       if (
         nextInTextLayer &&
         child.nodeType === 1 &&
@@ -1179,7 +1639,6 @@ export function extractReadablePageText() {
     return { text: fallback, root };
   }
 
-  // Deduplicate adjacent identical blocks
   const deduped = [];
   for (const b of blocks) {
     if (deduped[deduped.length - 1] !== b) {
@@ -1188,4 +1647,10 @@ export function extractReadablePageText() {
   }
 
   return { text: deduped.join('\n\n'), root };
+}
+
+export function extractReadablePageText(options = {}) {
+  const styleCache = options.styleCache || new WeakMap();
+  const root = findMainContentRoot(styleCache);
+  return extractReadableFromRoot(root, { ...options, styleCache, explicitSection: false });
 }

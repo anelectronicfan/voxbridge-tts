@@ -197,7 +197,7 @@ export class AudioQueue {
           type: MSG.VOICEBOX_HANDOFF,
           payload: {
             presetId: this.presetId,
-            text: formatTextForSpeech(this.rawText) || this.rawText,
+            text: formatTextForSpeech(this.rawText, this.config?.settings) || this.rawText,
           },
         });
         if (sid !== this.sessionId) return;
@@ -256,7 +256,7 @@ export class AudioQueue {
     }
 
     const rawText = this.sentences[index];
-    const spokenText = formatTextForSpeech(rawText) || rawText;
+    const spokenText = formatTextForSpeech(rawText, this.config?.settings) || rawText;
     const requestSpeed = Number(this.speed) || 1.0;
     const { provider } = this.getActivePresetAndProvider();
     const expectedGenSpeed =
@@ -527,7 +527,7 @@ export class AudioQueue {
     if (!skipCancel && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
       window.speechSynthesis.cancel();
     }
-    const spokenSentence = formatTextForSpeech(sentence) || sentence;
+    const spokenSentence = formatTextForSpeech(sentence, this.config?.settings) || sentence;
     const utter = new SpeechSynthesisUtterance(spokenSentence);
     utter.rate = Math.min(2.5, Math.max(0.5, Number(this.speed) || 1.0));
 
@@ -614,7 +614,7 @@ export class AudioQueue {
 
   resume() {
     this.clearSkipDebounce();
-    if (this.status === 'ended') {
+    if (this.status === 'ended' || (this.status === 'idle' && this.sentences.length > 0)) {
       this.sessionId += 1;
       this.playIndex(0, this.sessionId);
       return;
@@ -642,7 +642,13 @@ export class AudioQueue {
 
   togglePlayPause() {
     if (this.status === 'playing' || this.status === 'loading') this.pause();
-    else if (this.status === 'paused' || this.status === 'ended') this.resume();
+    else if (
+      this.status === 'paused' ||
+      this.status === 'ended' ||
+      (this.status === 'idle' && this.sentences.length > 0)
+    ) {
+      this.resume();
+    }
   }
 
   jumpTo(index, { debounce = false } = {}) {
@@ -830,8 +836,95 @@ export class AudioQueue {
     this.notifyKokoroCancel(this.sessionId);
     this.cleanupCurrentAudio();
     this.prefetchCache.clear();
+    this.currentIndex = 0;
     this.status = 'idle';
     this.onSentenceChange?.(-1, '');
     if (emit) this.emitState();
+  }
+
+  invalidateForRouteChange() {
+    this.clearSkipDebounce();
+    this.sessionId += 1;
+    this.notifyKokoroCancel(this.sessionId);
+    this.cleanupCurrentAudio();
+    this.prefetchCache.clear();
+    this.rawText = '';
+    this.sentences = [];
+    this.chunkOffsets = [];
+    this.currentIndex = 0;
+    this.status = 'stale';
+    this.onSentenceChange?.(-1, '');
+    this.emitState();
+  }
+}
+
+/**
+ * Lightweight SPA route watcher (US-11): monitors popstate, hashchange,
+ * YouTube's yt-navigate-finish, and periodic URL checks while the HUD is mounted.
+ */
+export class SpaRouteWatcher {
+  constructor({ onRouteChange, getHref = () => window.location?.href || '', pollMs = 500 } = {}) {
+    this.onRouteChange = onRouteChange;
+    this.getHref = getHref;
+    this.pollMs = pollMs;
+    this.active = false;
+    this.lastHref = '';
+    this.timer = null;
+    this._boundCheck = () => this.check();
+  }
+
+  start() {
+    this.lastHref = this.getHref();
+    if (this.active) return;
+    this.active = true;
+
+    try {
+      window.addEventListener?.('popstate', this._boundCheck);
+      window.addEventListener?.('hashchange', this._boundCheck);
+      window.addEventListener?.('yt-navigate-finish', this._boundCheck);
+      document.addEventListener?.('yt-navigate-finish', this._boundCheck);
+    } catch {
+      // Ignore in non-DOM environments
+    }
+
+    if (this.pollMs > 0) {
+      this.timer = setInterval(this._boundCheck, this.pollMs);
+    }
+  }
+
+  syncCurrentUrl() {
+    this.lastHref = this.getHref();
+  }
+
+  check() {
+    if (!this.active) return false;
+    const current = this.getHref();
+    if (current && this.lastHref && current !== this.lastHref) {
+      const prev = this.lastHref;
+      this.lastHref = current;
+      this.onRouteChange?.(current, prev);
+      return true;
+    }
+    if (current && !this.lastHref) {
+      this.lastHref = current;
+    }
+    return false;
+  }
+
+  stop() {
+    if (!this.active) return;
+    this.active = false;
+    if (this.timer !== null) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    try {
+      window.removeEventListener?.('popstate', this._boundCheck);
+      window.removeEventListener?.('hashchange', this._boundCheck);
+      window.removeEventListener?.('yt-navigate-finish', this._boundCheck);
+      document.removeEventListener?.('yt-navigate-finish', this._boundCheck);
+    } catch {
+      // Ignore
+    }
   }
 }

@@ -12,12 +12,15 @@ import {
 const MENU_ROOT = 'voxbridge-root';
 const MENU_READ_SELECTION = 'voxbridge-read-selection';
 const MENU_SELECTION_PRESETS = 'voxbridge-selection-presets';
+const MENU_READ_SECTION = 'voxbridge-read-section';
+const MENU_SECTION_PRESETS = 'voxbridge-section-presets';
 const MENU_READ_PAGE = 'voxbridge-read-page';
 const MENU_PAGE_PRESETS = 'voxbridge-page-presets';
 const MENU_STOP = 'voxbridge-stop';
 const MENU_OPTIONS = 'voxbridge-options';
 
 const SEL_PRESET_PREFIX = 'voxbridge-sel-preset:';
+const SECTION_PRESET_PREFIX = 'voxbridge-sec-preset:';
 const PAGE_PRESET_PREFIX = 'voxbridge-page-preset:';
 
 let rebuildMenuQueue = Promise.resolve();
@@ -95,6 +98,37 @@ async function rebuildContextMenus() {
       parentId: MENU_ROOT,
       type: 'separator',
       contexts: ['selection'],
+    });
+
+    await createMenuItem({
+      id: MENU_READ_SECTION,
+      parentId: MENU_ROOT,
+      title: `Read This Section (${defaultLabel})`,
+      contexts: ['page', 'selection'],
+    });
+
+    await createMenuItem({
+      id: MENU_SECTION_PRESETS,
+      parentId: MENU_ROOT,
+      title: 'Read This Section with Preset',
+      contexts: ['page', 'selection'],
+    });
+
+    for (const preset of config.presets) {
+      const isDefault = preset.id === config.defaultPresetId;
+      await createMenuItem({
+        id: `${SECTION_PRESET_PREFIX}${preset.id}`,
+        parentId: MENU_SECTION_PRESETS,
+        title: `${isDefault ? '★ ' : ''}${preset.name}`,
+        contexts: ['page', 'selection'],
+      });
+    }
+
+    await createMenuItem({
+      id: 'voxbridge-sep-section',
+      parentId: MENU_ROOT,
+      type: 'separator',
+      contexts: ['page', 'selection'],
     });
 
     await createMenuItem({
@@ -222,6 +256,17 @@ ext.contextMenus.onClicked.addListener((info, tab) => {
       presetId,
       selectionText: info.selectionText || '',
     }).catch(console.error);
+    return;
+  }
+
+  if (menuId === MENU_READ_SECTION) {
+    dispatchReadToTab(tab.id, { mode: 'section' }).catch(console.error);
+    return;
+  }
+
+  if (menuId.startsWith(SECTION_PRESET_PREFIX)) {
+    const presetId = menuId.slice(SECTION_PRESET_PREFIX.length);
+    dispatchReadToTab(tab.id, { mode: 'section', presetId }).catch(console.error);
     return;
   }
 

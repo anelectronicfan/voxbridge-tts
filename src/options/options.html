@@ -280,6 +280,70 @@
         </div>
 
         <form id="general-form" class="settings-card">
+          <div class="reading-profiles-section">
+            <div class="section-head">
+              <div>
+                <h3>Reading Verbosity &amp; Accessibility</h3>
+                <p class="hint">Choose how much page chrome, counters, and symbols VoxBridge reads aloud—pick a preset or fine-tune below.</p>
+              </div>
+              <span id="rp-custom-badge" class="badge hidden">Custom overrides</span>
+            </div>
+
+            <div class="profile-grid" id="rp-cards" role="radiogroup" aria-label="Reading Verbosity Preset">
+              <button type="button" class="profile-card" data-profile="clean" role="radio" aria-checked="true">
+                <div class="profile-head">
+                  <span class="profile-title">Clean Prose (Multitasking)</span>
+                  <span class="badge primary">Default</span>
+                </div>
+                <p class="profile-desc">Clean narration for articles, wikis, and background listening. Skips emojis, hashtags, Shorts/social counters, figure captions, and UI buttons.</p>
+              </button>
+
+              <button type="button" class="profile-card" data-profile="social" role="radio" aria-checked="false">
+                <div class="profile-head">
+                  <span class="profile-title">Social &amp; Comments</span>
+                </div>
+                <p class="profile-desc">Built for YouTube comments, Reddit, and feeds. Keeps timestamps, like/reply counts, and hashtags while filtering emoji noise and long URLs.</p>
+              </button>
+
+              <button type="button" class="profile-card" data-profile="accessibility" role="radio" aria-checked="false">
+                <div class="profile-head">
+                  <span class="profile-title">Full Accessibility (UI &amp; Counts)</span>
+                </div>
+                <p class="profile-desc">Maximum fidelity for assistive reading. Reads figure captions, UI buttons &amp; control labels, counts, emojis, hashtags, and full URLs.</p>
+              </button>
+            </div>
+
+            <details class="advanced-filters" id="rp-advanced">
+              <summary>Advanced Reading Filters <span class="summary-meta">(6 granular toggles)</span></summary>
+              <div class="advanced-grid">
+                <label class="filter-toggle">
+                  <input id="rf-strip-emojis" type="checkbox" />
+                  <span><strong>Strip emojis</strong><small>Prevents pictographs like 🎣 from being read as "fishing pole"</small></span>
+                </label>
+                <label class="filter-toggle">
+                  <input id="rf-strip-hashtags" type="checkbox" />
+                  <span><strong>Strip hashtags</strong><small>Drops trailing #tag clusters (e.g. #harrypotter) and inline # prefixes</small></span>
+                </label>
+                <label class="filter-toggle">
+                  <input id="rf-strip-social-metrics" type="checkbox" />
+                  <span><strong>Strip social metrics &amp; action chrome</strong><small>Skips Save, Share, Remix, 1.4K, 414, and relative timestamps</small></span>
+                </label>
+                <label class="filter-toggle">
+                  <input id="rf-strip-figures" type="checkbox" />
+                  <span><strong>Skip figures &amp; captions</strong><small>Skips sidebar diagrams, thumbnails, and figcaption boxes</small></span>
+                </label>
+                <label class="filter-toggle">
+                  <input id="rf-shorten-urls" type="checkbox" />
+                  <span><strong>Shorten bare URLs</strong><small>Speaks long https:// links as "link to domain"</small></span>
+                </label>
+                <label class="filter-toggle">
+                  <input id="rf-include-ui" type="checkbox" />
+                  <span><strong>Include UI buttons &amp; controls</strong><small>Reads &lt;button&gt; and control labels aloud (Accessibility mode)</small></span>
+                </label>
+              </div>
+            </details>
+          </div>
+
           <div class="form-grid">
             <div class="field">
               <label for="gs-chunk-mode">Global Default Chunking Mode</label>

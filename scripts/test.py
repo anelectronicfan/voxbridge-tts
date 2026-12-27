@@ -277,7 +277,7 @@ print('\n=== Suite 3: Text Processing & Chunking ===');
   const mod = new Function(
     stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/shared/text-processing.js') + '\n' +
-    'return { CHUNKING_MODES, splitIntoChunks, normalizeTextForSpeech, formatTextForSpeech, isSpeakableChunk };'
+    'return { CHUNKING_MODES, READING_PROFILES, resolveReadingFilters, splitIntoChunks, normalizeTextForSpeech, formatTextForSpeech, isSpeakableChunk };'
   )();
 
   assertEq(
@@ -321,6 +321,46 @@ print('\n=== Suite 3: Text Processing & Chunking ===');
     mod.formatTextForSpeech('The Biggest Claims vs. Reality at ~7,000-foot elevation ▶'),
     'The Biggest Claims versus Reality at about 7,000-foot elevation',
     'formatTextForSpeech cleans vs., ~number, and decorative play symbol'
+  );
+
+  // DR-010 / US-13: Reading verbosity presets (clean / social / accessibility) + emoji & hashtag filtering
+  const cleanFilters = mod.resolveReadingFilters({ readingProfile: mod.READING_PROFILES.CLEAN });
+  const socialFilters = mod.resolveReadingFilters({ readingProfile: mod.READING_PROFILES.SOCIAL });
+  const a11yFilters = mod.resolveReadingFilters({ readingProfile: mod.READING_PROFILES.ACCESSIBILITY });
+  assert(cleanFilters.stripEmojis && cleanFilters.stripHashtags && cleanFilters.stripSocialMetrics && cleanFilters.stripFiguresAndCaptions && cleanFilters.shortenUrls && !cleanFilters.includeUiControls, 'US-13: clean profile defaults match Clean Prose preset');
+  assert(socialFilters.stripEmojis && !socialFilters.stripHashtags && !socialFilters.stripSocialMetrics && socialFilters.stripFiguresAndCaptions && socialFilters.shortenUrls && !socialFilters.includeUiControls, 'US-13: social profile keeps hashtags & social metrics while stripping emojis');
+  assert(!a11yFilters.stripEmojis && !a11yFilters.stripHashtags && !a11yFilters.stripSocialMetrics && !a11yFilters.stripFiguresAndCaptions && !a11yFilters.shortenUrls && a11yFilters.includeUiControls, 'US-13: accessibility profile preserves all content, counts & UI controls');
+
+  const shortCaption = 'How Dumbledore Tricked Gringotts Into Telling the Truth 🎣 #harrypotter';
+  assertEq(
+    mod.formatTextForSpeech(shortCaption, { readingProfile: 'clean' }),
+    'How Dumbledore Tricked Gringotts Into Telling the Truth',
+    'US-13 clean: strips emoji (🎣) and trailing hashtag (#harrypotter)'
+  );
+  assertEq(
+    mod.formatTextForSpeech(shortCaption, { readingProfile: 'social' }),
+    'How Dumbledore Tricked Gringotts Into Telling the Truth #harrypotter',
+    'US-13 social: strips emoji (🎣) while preserving #harrypotter'
+  );
+  assertEq(
+    mod.formatTextForSpeech(shortCaption, { readingProfile: 'accessibility' }),
+    shortCaption,
+    'US-13 accessibility: preserves emoji and hashtag verbatim'
+  );
+  assertEq(
+    mod.formatTextForSpeech('Frisco King #movie #friscoking', { readingProfile: 'clean' }),
+    'Frisco King',
+    'US-13 clean: strips trailing multi-hashtag clusters'
+  );
+  assertEq(
+    mod.formatTextForSpeech('Using #WebGPU in C# © 2026', { readingProfile: 'clean' }),
+    'Using WebGPU in C# © 2026',
+    'US-13 clean: strips inline # prefix while preserving C# and ©'
+  );
+  assertEq(
+    mod.formatTextForSpeech('See https://x.com/gundam_info/status/2136790604504011216', { readingProfile: 'accessibility' }),
+    'See https://x.com/gundam_info/status/2136790604504011216',
+    'US-13 accessibility: preserves full bare URL when shortenUrls is false'
   );
 
   const sample = [
@@ -552,7 +592,7 @@ async function testAudioQueueSuite() {
     stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/shared/text-processing.js') + '\n' +
     stripEsm('src/content/audio-queue.js') + '\n' +
-    'return { AudioQueue, createDefaultConfig, CHUNKING_MODES };'
+    'return { AudioQueue, SpaRouteWatcher, createDefaultConfig, CHUNKING_MODES };'
   )();
 
   // 5a: Fallback from Kokoro preset (voice="af_heart") must pick Samantha, NOT Albert or null
@@ -756,7 +796,94 @@ async function testAudioQueueSuite() {
   assertEq(capturedRates.length, 1, '2x Kokoro chunk played cleanly');
   assert(Math.abs(capturedRates[0] - 1.6) < 0.001, 'DR-007: 2x Kokoro applies 1.6x playbackRate on top of 1.25x clamped model audio (net 2.0x)');
 
-  print('  PASS: AudioQueue fallback, pause-during-loading, paused jump, skip debounce & 2x playbackRate verified');
+  // 5j: DR-010 / US-11 dedicated HUD Stop button resets playback to idle without losing chunks, and Play restarts from chunk 0
+  let stopCancelCalls = 0;
+  let stopHighlightIdx = 99;
+  const stopSynthLog = [];
+  runtimeHandler = (msg) => {
+    if (msg.type === 'VOXBRIDGE_KOKORO_CANCEL') {
+      stopCancelCalls++;
+      return Promise.resolve({ ok: true });
+    }
+    if (msg.type === 'VOXBRIDGE_SYNTHESIZE') {
+      stopSynthLog.push(msg.payload.text);
+      return Promise.resolve({ ok: true, audioBase64: btoa('ok'), mimeType: 'audio/wav', generatedSpeed: 1.0 });
+    }
+    return Promise.resolve({ ok: true });
+  };
+  let releaseQ9Play;
+  let markQ9Playing;
+  const q9Playing = new Promise((r) => { markQ9Playing = r; });
+  const q9 = new mod.AudioQueue({
+    onSentenceChange: (idx) => { stopHighlightIdx = idx; },
+  });
+  q9.playAudioPayload = async () => new Promise((r) => { releaseQ9Play = r; markQ9Playing(); });
+  const cfgStop = mod.createDefaultConfig();
+  cfgStop.presets.find((p) => p.id === 'preset-kokoro-browser').prefetchCount = 0;
+  q9.start('First complete sentence in this queue. Second complete sentence in this queue.', {
+    config: cfgStop,
+    presetId: 'preset-kokoro-browser',
+  });
+  await q9Playing;
+  q9.currentIndex = 1;
+  q9.stop();
+  assertEq(q9.status, 'idle', 'US-11 HUD Stop: transitions queue to idle');
+  assertEq(q9.currentIndex, 0, 'US-11 HUD Stop: resets currentIndex to 0');
+  assertEq(stopHighlightIdx, -1, 'US-11 HUD Stop: clears active sentence highlight');
+  assert(stopCancelCalls >= 1, 'US-11 HUD Stop: sends KOKORO_CANCEL');
+  assertEq(q9.sentences.length, 2, 'US-11 HUD Stop: preserves sentences so HUD remains reusable');
+
+  // Clicking Play after HUD Stop restarts from chunk 0
+  let markQ9Replayed;
+  const q9Replayed = new Promise((r) => { markQ9Replayed = r; });
+  q9.playAudioPayload = async () => { markQ9Replayed(); };
+  q9.togglePlayPause();
+  await q9Replayed;
+  assert(stopSynthLog[stopSynthLog.length - 1].includes('First complete sentence'), 'US-11 HUD Stop: Play replays cleanly from chunk 0');
+
+  // 5k: DR-010 / US-11 SPA route change invalidates stale chunks & SpaRouteWatcher fires on URL transition
+  let currentHref = 'https://www.youtube.com/shorts/98Wsu2sO2pw';
+  const listeners = new Map();
+  globalThis.window.addEventListener = (ev, fn) => {
+    if (!listeners.has(ev)) listeners.set(ev, []);
+    listeners.get(ev).push(fn);
+  };
+  globalThis.window.removeEventListener = (ev, fn) => {
+    if (!listeners.has(ev)) return;
+    listeners.set(ev, listeners.get(ev).filter((x) => x !== fn));
+  };
+  globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
+
+  const routeEvents = [];
+  const watcher = new mod.SpaRouteWatcher({
+    getHref: () => currentHref,
+    pollMs: 0,
+    onRouteChange: (next, prev) => {
+      routeEvents.push({ next, prev });
+      q9.invalidateForRouteChange();
+    },
+  });
+  watcher.start();
+  // Same URL triggers nothing
+  for (const fn of listeners.get('yt-navigate-finish') || []) fn();
+  assertEq(routeEvents.length, 0, 'US-11 SPA watcher: ignores yt-navigate-finish when URL has not changed');
+
+  // Navigate to Short #2
+  currentHref = 'https://www.youtube.com/shorts/ZIA99_OCF7M';
+  for (const fn of listeners.get('yt-navigate-finish') || []) fn();
+  assertEq(routeEvents.length, 1, 'US-11 SPA watcher: detects YouTube Short navigation via yt-navigate-finish');
+  assertEq(routeEvents[0].prev, 'https://www.youtube.com/shorts/98Wsu2sO2pw', 'US-11 SPA watcher: reports previous URL');
+  assertEq(q9.status, 'stale', 'US-11 SPA invalidation: transitions queue to stale status');
+  assertEq(q9.sentences.length, 0, 'US-11 SPA invalidation: clears stale chunks from previous Short');
+  assertEq(q9.rawText, '', 'US-11 SPA invalidation: clears stale rawText');
+
+  // After stop(), further route changes do not fire
+  watcher.stop();
+  currentHref = 'https://www.youtube.com/shorts/thirdShort';
+  watcher.check();
+  assertEq(routeEvents.length, 1, 'US-11 SPA watcher: stops firing after stop()');
+
+  print('  PASS: AudioQueue fallback, pause-during-loading, paused jump, skip debounce, 2x rate, HUD Stop & SPA route guard verified');
 }
 
 // ============================================================================
@@ -904,9 +1031,10 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
   }
 
   const domMod = new Function(
+    stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/content/readability.js') + '\n' +
     stripEsm('src/content/highlighter.js') + '\n' +
-    'return { extractReadablePageText, PageHighlighter };'
+    'return { extractReadablePageText, extractReadableFromRoot, resolveSectionFromTarget, detectPageSections, PageHighlighter };'
   )();
 
   // 6a: Google Search SERP with AI Overview inside #rcnt/#center_col above #search[role="main"]
@@ -1818,7 +1946,160 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
     assert(!text.includes('1. Introduction') && !text.includes('of 12') && !text.includes('Presentation Mode') && !text.includes('3 of 9 matches') && !text.includes('Document Properties') && !text.includes('Reviewer comment popup'), 'PDF.js: excludes sidebar, toolbars, findbar & annotation popups');
   }
 
-  print('  PASS: DOM extraction & highlighting tests verified');
+  // ==========================================================================
+  // DR-010 / US-12 & US-13: YouTube Shorts, Section Detection & Verbosity Presets
+  // ==========================================================================
+  print('\n=== Suite 6c: DR-010 YouTube Shorts, Section Switcher (US-12) & Verbosity Presets (US-13) ===');
+
+  // 6c-1. YouTube Shorts with active Short, inactive sibling Short, div#anchored-panel Comments & left nav
+  {
+    const { h, body } = createMockDOM('https://www.youtube.com/shorts/ZIA99_OCF7M');
+    const navLink = h('a', {}, ['Playlists']);
+    const guideNav = h('nav', { id: 'guide-content', 'aria-label': 'YouTube Navigation' }, [
+      h('a', {}, ['History']),
+      navLink,
+      h('a', {}, ['Watch Later']),
+      h('a', {}, ['Subscriptions']),
+    ]);
+    const commentText = h('span', {}, ['If you told me this was a parody of Harry Potter I would totally believe you.']);
+    const anchoredPanel = h('div', { id: 'anchored-panel', class: 'anchored-panel style-scope ytd-shorts' }, [
+      h('h2', {}, ['Comments']),
+      h('span', {}, ['414']),
+      h('div', { class: 'comment-item' }, [
+        h('a', {}, ['@Celticpie 1888']),
+        h('span', { id: 'published-time-text', class: 'published-time-text' }, ['5 hours ago']),
+        h('div', { id: 'content-text' }, [commentText]),
+        h('span', { id: 'vote-count-middle' }, ['504']),
+      ]),
+    ]);
+    const activeShort = h('ytd-reel-video-renderer', { 'is-active': '' }, [
+      h('div', { class: 'metadata' }, [
+        h('a', {}, ['@ClippyJr']),
+        h('h2', {}, ['How Dumbledore Tricked Gringotts Into Telling the Truth 🎣 #harrypotter']),
+      ]),
+      h('div', { id: 'actions' }, [
+        h('div', {}, ['1.4K']),
+        h('div', {}, ['414']),
+        h('button', {}, ['Save']),
+        h('button', {}, ['Share']),
+        h('button', {}, ['Remix']),
+      ]),
+    ]);
+    const inactiveShort = h('ytd-reel-video-renderer', {}, [
+      h('h2', {}, ['Off-screen preloaded Short that must never leak into active reading.']),
+    ]);
+    body.appendChild(guideNav);
+    body.appendChild(h('ytd-shorts', { id: 'shorts-container' }, [activeShort, inactiveShort, anchoredPanel]));
+
+    // US-13 Clean Prose preset
+    const cleanOut = domMod.extractReadablePageText({ readingProfile: 'clean' });
+    assert(cleanOut.text.includes('How Dumbledore Tricked Gringotts'), 'YT Shorts clean: extracts active Short title');
+    assert(cleanOut.text.includes('parody of Harry Potter'), 'YT Shorts clean: extracts open #anchored-panel comments');
+    assert(!cleanOut.text.includes('Off-screen preloaded Short'), 'YT Shorts clean: skips inactive virtualized Short');
+    assert(!cleanOut.text.includes('1.4K') && !cleanOut.text.includes('414') && !cleanOut.text.includes('Save') && !cleanOut.text.includes('Share') && !cleanOut.text.includes('Remix') && !cleanOut.text.includes('5 hours ago') && !cleanOut.text.includes('504'), 'YT Shorts clean: strips action rail buttons, counts & relative timestamps');
+    assert(!cleanOut.text.includes('Watch Later') && !cleanOut.text.includes('Subscriptions'), 'YT Shorts clean: excludes left navigation sidebar in whole-page mode');
+
+    // US-13 Social & Comments preset
+    const socialOut = domMod.extractReadablePageText({ readingProfile: 'social' });
+    assert(socialOut.text.includes('5 hours ago') && socialOut.text.includes('504'), 'YT Shorts social: preserves comment timestamps & vote counts');
+    assert(!socialOut.text.includes('Save') && !socialOut.text.includes('Remix'), 'YT Shorts social: still skips <button> UI controls');
+
+    // US-13 Full Accessibility preset
+    const a11yOut = domMod.extractReadablePageText({ readingProfile: 'accessibility' });
+    assert(a11yOut.text.includes('Save') && a11yOut.text.includes('Share') && a11yOut.text.includes('Remix') && a11yOut.text.includes('1.4K') && a11yOut.text.includes('5 hours ago'), 'YT Shorts accessibility: preserves UI buttons, counters & timestamps');
+
+    // US-12 resolveSectionFromTarget on div#anchored-panel Comments
+    const secComments = domMod.resolveSectionFromTarget(commentText);
+    assertEq(secComments.element.id, 'anchored-panel', 'US-12 YT Shorts: right-clicking comment resolves div#anchored-panel');
+    assertEq(secComments.label, 'Comments', 'US-12 YT Shorts: labels #anchored-panel as Comments');
+    const commentsOnly = domMod.extractReadableFromRoot(secComments.element, { readingProfile: 'clean', explicitSection: true });
+    assert(commentsOnly.text.includes('parody of Harry Potter') && !commentsOnly.text.includes('Dumbledore Tricked Gringotts'), 'US-12 YT Shorts: Read This Section on Comments reads only Comments');
+
+    // US-12 resolveSectionFromTarget on left navigation sidebar
+    const secNav = domMod.resolveSectionFromTarget(navLink);
+    assertEq(secNav.element.id, 'guide-content', 'US-12 YT Shorts: right-clicking nav item resolves #guide-content');
+    const navOnly = domMod.extractReadableFromRoot(secNav.element, { readingProfile: 'clean', explicitSection: true });
+    assert(navOnly.text.includes('History') && navOnly.text.includes('Playlists') && navOnly.text.includes('Watch Later') && navOnly.text.includes('Subscriptions'), 'US-12 YT Shorts: Read This Section on sidebar extracts navigation links cleanly');
+
+    // US-12 detectPageSections on YouTube Shorts
+    const ytSections = domMod.detectPageSections(new WeakMap(), { readingProfile: 'clean' });
+    const ytLabels = ytSections.map((s) => s.label);
+    assert(ytLabels.includes('Short Info') && ytLabels.includes('Comments') && ytSections.some((s) => s.kind === 'nav'), 'US-12 YT Shorts: detectPageSections lists Short Info, Comments & Navigation');
+  }
+
+  // 6c-2. Wikipedia section detection + Accessibility figure captions toggle (US-12 & US-13)
+  {
+    const { h, body } = createMockDOM('https://en.wikipedia.org/wiki/System_dynamics');
+    const toc = h('nav', { id: 'vector-toc', class: 'vector-toc' }, [
+      h('h2', {}, ['Contents']),
+      h('ul', {}, [h('li', {}, ['1 Overview']), h('li', {}, ['2 Applications'])]),
+    ]);
+    const infoboxCell = h('td', {}, ['Jay Forrester at MIT Sloan School of Management']);
+    const infobox = h('table', { class: 'infobox' }, [h('tr', {}, [h('th', {}, ['Founder']), infoboxCell])]);
+    const mwBody = h('div', { class: 'mw-parser-output' }, [
+      infobox,
+      h('figure', {}, [h('figcaption', {}, ['Feedback loop diagram caption explaining reinforcing dynamics.'])]),
+      h('p', {}, ['System dynamics is an approach to understanding the nonlinear behavior of complex systems over time.']),
+    ]);
+    body.appendChild(toc);
+    body.appendChild(h('main', {}, [mwBody]));
+
+    const wikiClean = domMod.extractReadablePageText({ readingProfile: 'clean' });
+    const wikiA11y = domMod.extractReadablePageText({ readingProfile: 'accessibility' });
+    assert(!wikiClean.text.includes('Feedback loop diagram caption'), 'US-13 Wikipedia clean: skips figure caption');
+    assert(wikiA11y.text.includes('Feedback loop diagram caption'), 'US-13 Wikipedia accessibility: reads figure caption');
+
+    const wikiSections = domMod.detectPageSections();
+    const wikiLabels = wikiSections.map((s) => s.label);
+    assert(wikiLabels.includes('Article') && wikiLabels.includes('Contents') && wikiLabels.includes('Infobox'), 'US-12 Wikipedia: detectPageSections finds Article, Contents & Infobox');
+    const resolvedInfobox = domMod.resolveSectionFromTarget(infoboxCell);
+    assertEq(resolvedInfobox.label, 'Infobox', 'US-12 Wikipedia: right-clicking infobox resolves Infobox section');
+  }
+
+  // 6c-3. Reddit & 4chan section detection & target resolution (US-12)
+  {
+    const { h, body } = createMockDOM('https://www.reddit.com/r/webdev/comments/xyz/sections/');
+    const commentNode = h('p', {}, ['This section switcher makes jumping directly to Reddit comments effortless.']);
+    const commentTree = h('shreddit-comment-tree', { id: 'comment-tree' }, [commentNode]);
+    body.appendChild(h('div', { id: 'left-sidebar-container', role: 'navigation' }, [h('a', {}, ['Home']), h('a', {}, ['Popular Communities'])]));
+    body.appendChild(h('main', { id: 'main-content' }, [
+      h('shreddit-post', {}, [h('h1', {}, ['Section Switcher Discussion']), h('p', {}, ['Testing section detection across Reddit posts and comments.'])]),
+      commentTree,
+    ]));
+    body.appendChild(h('aside', { id: 'right-sidebar-container' }, [h('p', {}, ['Community rules and web development guidelines.'])]));
+
+    const redditSections = domMod.detectPageSections();
+    assert(redditSections.some((s) => s.kind === 'main') && redditSections.some((s) => s.label === 'Comments') && redditSections.some((s) => s.kind === 'nav') && redditSections.some((s) => s.kind === 'sidebar'), 'US-12 Reddit: detectPageSections detects Main, Comments, Navigation & Sidebar');
+    const resolvedRedditComment = domMod.resolveSectionFromTarget(commentNode);
+    assertEq(resolvedRedditComment.label, 'Comments', 'US-12 Reddit: right-clicking comment resolves Comments tree');
+  }
+
+  {
+    const { h, body } = createMockDOM('https://boards.4chan.org/a/');
+    const thread2Msg = h('blockquote', { class: 'postMessage' }, ['Second thread body specifically about classic hand-drawn mecha anime.']);
+    body.appendChild(h('form', { id: 'delform' }, [
+      h('div', { class: 'board' }, [
+        h('div', { class: 'thread', id: 't1' }, [
+          h('span', { class: 'subject' }, ['One Piece']),
+          h('blockquote', { class: 'postMessage' }, ['First thread discussing grand line navigation and pacing.']),
+        ]),
+        h('div', { class: 'thread', id: 't2' }, [
+          h('span', { class: 'subject' }, ['Mecha PV2']),
+          thread2Msg,
+        ]),
+      ]),
+    ]));
+
+    const chanSections = domMod.detectPageSections();
+    const chanLabels = chanSections.map((s) => s.label);
+    assert(chanLabels.includes('All Threads') && chanLabels.includes('One Piece') && chanLabels.includes('Mecha PV2'), 'US-12 4chan: detectPageSections lists All Threads plus individual visible threads');
+    const resolvedThread2 = domMod.resolveSectionFromTarget(thread2Msg);
+    assertEq(resolvedThread2.label, 'Mecha PV2', 'US-12 4chan: right-clicking inside Thread 2 resolves Thread 2');
+    const thread2Text = domMod.extractReadableFromRoot(resolvedThread2.element, { explicitSection: true }).text;
+    assert(thread2Text.includes('hand-drawn mecha anime') && !thread2Text.includes('grand line navigation'), 'US-12 4chan: Read This Section reads only Thread 2');
+  }
+
+  print('  PASS: DOM extraction, highlighting, section switcher & verbosity presets verified');
 }
 
 // ============================================================================
