@@ -61,3 +61,41 @@ Reload the extension in your browser, pick the **In-Browser AI — Kokoro Heart*
 - **Voicebox:** Start Voicebox (listens on `http://127.0.0.1:17493`), open VoxBridge **Options → Providers → Voicebox → Test**, then open **Presets → Fetch Voices** to pick any of your cloned Voicebox profiles.
 - **Kokoro-FastAPI:** Run your container on `http://127.0.0.1:8880` and use the pre-configured **Kokoro Local — Heart** preset (or click **Fetch Voices** to browse all voices).
 - **MLX-Audio / Chatterbox / OpenedAI-Speech:** Add a new **OpenAI-Compatible** provider pointing to its `http://127.0.0.1:<port>/v1` URL.
+
+## Automated Tests (Cross-Platform: `jsc` or Node.js)
+
+Run the zero-dependency regression suite (manifests, strict JS syntax checks, and 218 JS assertions across 16 site-family fixtures + YouTube Shorts/Section Switcher/Verbosity/Kokoro/Queue tests):
+
+```bash
+python3 scripts/test.py                  # Auto-selects jsc, falls back to Node.js
+python3 scripts/test.py --runtime node   # Native on Windows / Linux / macOS
+```
+
+## Debug Recording Pipeline (Windows RTX 5080 + Cloud / Mac)
+
+The repository includes the portable `debug-artefact-analyst` skill (`.agents/skills/debug-artefact-analyst/`) and cross-platform media preprocessor (`scripts/process-debug-artefacts.py`) that turn `.mp4`/`.mkv`/`.mov`/`.webm` recordings and screenshots from `../voxbridge user debug artefacts/` into compact `<= 3.5 MB` subagent packets (`<= 4 min` mono 16kHz MP3 chunks + `3×3` JPEG contact sheets + silence/volume triage) for distilling `docs/debug-reports/DR-NNN-*.md`.
+
+### Windows 11 + RTX 5080 Setup (one-time)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup-windows-gpu.ps1 -CreateArtefactsDir
+```
+This checks your NVIDIA driver (`>= 570` / CUDA `12.8+` for Blackwell `sm_120`), installs FFmpeg via `winget` if missing, creates an isolated `.venv-gpu` with `faster-whisper` + `ctranslate2` + `nvidia-cublas-cu12` + `nvidia-cudnn-cu12` (`float16`, no PyTorch required), enables tracked Git hooks, fetches the Kokoro runtime, builds `dist/`, and runs `scripts/test.py`.
+
+### Daily Usage
+```powershell
+# Scan pending vs. processed recordings (override path with --dir or VOXBRIDGE_ARTEFACTS_DIR)
+.\.venv-gpu\Scripts\python.exe scripts\process-debug-artefacts.py --scan
+
+# Extract compact packets + optional RTX 5080 Whisper transcript index
+.\.venv-gpu\Scripts\python.exe scripts\process-debug-artefacts.py --all-pending
+```
+On macOS / Linux / Cloud VMs (where `ffmpeg` is installed), run `python3 scripts/process-debug-artefacts.py --all-pending` instead.
+
+## Git Snapshot Hook & Architecture Dashboard
+
+Enable the tracked cross-platform `post-commit` hook once per clone:
+```bash
+python3 scripts/install-hooks.py
+```
+On every commit, `.githooks/post-commit` runs `scripts/record-snapshot.py --from-git`, seeding historical snapshots from `docs/voxbridge-architecture.html` and updating the gitignored live dashboard at `.snapshots/voxbridge-architecture.html`. Pass `--update-tracked-dashboard` when intentionally updating the committed baseline dashboard in `docs/`.
+

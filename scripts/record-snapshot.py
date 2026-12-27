@@ -2,10 +2,11 @@
 """
 Automatic empirical snapshot recorder tied to Git commits for VoxBridge TTS.
 
-Triggered automatically by `.git/hooks/post-commit` (or manually via
+Triggered automatically by `.githooks/post-commit` (or manually via
 `python3 scripts/record-snapshot.py`). Every snapshot is preserved immutably in
 `voxbridge-tts/.snapshots/` and automatically synced into the live interactive
-architecture dashboard when writable.
+architecture dashboard (`.snapshots/voxbridge-architecture.html`, seeded from
+`docs/voxbridge-architecture.html`).
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -22,15 +24,21 @@ ROOT = Path(__file__).resolve().parent.parent
 SNAPSHOT_DIR = ROOT / ".snapshots"
 INDEX_FILE = SNAPSHOT_DIR / "index.json"
 
-# Optional live companion dashboard artifact (updated automatically when writable)
-DASHBOARD_HTML = Path(
-    "/Users/dekimasu/.gemini/antigravity/brain/86b475be-0ca8-4f2a-993c-ac6344642149/voxbridge-architecture.html"
+# Tracked baseline dashboard (read to seed history; updated only with --update-tracked-dashboard)
+TRACKED_DASHBOARD_HTML = ROOT / "docs" / "voxbridge-architecture.html"
+# Live auto-synced dashboard (gitignored by default to avoid dirtying the working tree on every commit)
+LIVE_DASHBOARD_HTML = (
+    Path(os.environ["VOXBRIDGE_DASHBOARD_HTML"])
+    if os.environ.get("VOXBRIDGE_DASHBOARD_HTML")
+    else (SNAPSHOT_DIR / "voxbridge-architecture.html")
 )
-DASHBOARD_ARCHIVE_DIR = Path(
-    "/Users/dekimasu/.gemini/antigravity/brain/86b475be-0ca8-4f2a-993c-ac6344642149/snapshots"
+DASHBOARD_ARCHIVE_DIR = (
+    Path(os.environ["VOXBRIDGE_DASHBOARD_ARCHIVE_DIR"])
+    if os.environ.get("VOXBRIDGE_DASHBOARD_ARCHIVE_DIR")
+    else None
 )
 
-TEXT_EXTS = {".js", ".mjs", ".py", ".html", ".css", ".json", ".md"}
+TEXT_EXTS = {".js", ".mjs", ".py", ".ps1", ".sh", ".html", ".css", ".json", ".md"}
 
 FILE_META = {
     "src/content/audio-queue.js": ("queue", "The playback DJ: manages chunks, prefetches ahead, plays HTMLAudio/WebAudio, retries sleeping workers, and falls back to Browser Voice."),
@@ -60,10 +68,19 @@ FILE_META = {
     "src/manifest.base.json": (None, "Shared extension blueprint (permissions, host access, CSP, icons) customized for Chrome and Firefox during build."),
     "scripts/build.py": (None, "Zero-dependency Python bundler that compiles src/ into dist/chrome/, dist/firefox/, .zip, and .xpi packages."),
     "scripts/fetch-kokoro-runtime.py": ("offscreen", "One-time downloader that fetches kokoro.mjs and ONNX Runtime WASM binaries into src/vendor/kokoro/ for MV3 compliance."),
-    "scripts/record-snapshot.py": (None, "Git post-commit snapshot recorder that archives empirical codebase state and diffs automatically on every commit."),
-    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family + DR-010 automated regression runner (218 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
-    "README.md": (None, "Install, build, and local server connection instructions."),
-    ".gitignore": (None, "Keeps generated dist/ builds, large downloaded Kokoro binaries, and local .snapshots/ out of Git history."),
+    "scripts/record-snapshot.py": (None, "Cross-platform Git post-commit snapshot recorder that seeds from docs/voxbridge-architecture.html and updates .snapshots/."),
+    "scripts/install-hooks.py": (None, "Cross-platform installer that enables tracked Git hooks via `git config core.hooksPath .githooks`."),
+    "scripts/process-debug-artefacts.py": (None, "Thin CLI wrapper invoking the skill's cross-platform ffmpeg + optional RTX 5080 Whisper preprocessor."),
+    "scripts/setup-windows-gpu.ps1": (None, "Windows 11 + RTX 5080 (Blackwell sm_120) setup script for FFmpeg, faster-whisper CUDA venv, hooks, build, and tests."),
+    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family + DR-010 automated regression runner (218 JS assertions + manifest/WASM/syntax checks) supporting jsc and Node.js."),
+    ".githooks/post-commit": (None, "Tracked cross-platform Git post-commit hook (macOS, Linux, Windows Git Bash) that runs scripts/record-snapshot.py."),
+    ".agents/environment.json": (None, "Cloud/remote conversation bootstrap config installing jsc, ffmpeg, git hooks, Kokoro runtime, and building dist/."),
+    ".agents/skills/debug-artefact-analyst/SKILL.md": (None, "Portable workspace skill defining the Gen 2 media-budgeted debug recording triage and DR-NNN reporting workflow."),
+    ".agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py": (None, "Cross-platform ffmpeg contact-sheet, MP3 chunk, silence/volume triage, and optional RTX 5080 faster-whisper extractor."),
+    ".agents/skills/debug-artefact-analyst/references/voxbridge-qa-checklist.md": (None, "Structured VoxBridge QA checklist distilled from DR-001 through DR-010."),
+    "AGENTS.md": (None, "Concise always-on repository guardrails for build/test, debug-artefact triage, and snapshot hygiene."),
+    "README.md": (None, "Install, build, testing, Windows RTX 5080 workflow, and local server connection instructions."),
+    ".gitignore": (None, "Keeps generated dist/, Kokoro binaries, .snapshots/, .debug-packets/, and .venv-gpu/ out of Git history."),
     "docs/user-stories.json": (None, "Structured list of user stories (provided & inferred), statuses, related files, and acceptance criteria tracked across chats."),
     "docs/debug-reports/TEMPLATE.md": (None, "Lightweight Markdown template for distilling large screen recordings into compact, Git-tracked text debug reports."),
 }
@@ -75,6 +92,7 @@ GROUP_SPECS = [
     ("src/shared/", "Shared helpers used across zones", "var(--chart-4)", lambda p: p.startswith("src/shared/")),
     ("src/background/", "Trusted middleman outside webpages", "var(--chart-6)", lambda p: p.startswith("src/background/")),
     ("docs/", "User stories & distilled text debug reports", "var(--chart-5)", lambda p: p.startswith("docs/")),
+    (".agents/ & .githooks/", "Workspace skill, cloud env setup & tracked Git hooks", "var(--chart-4)", lambda p: p.startswith(".agents/") or p.startswith(".githooks/")),
     ("scripts/, offscreen/ & meta", "Build tools, snapshot hook, Chrome AI host & config", "var(--muted-foreground)", lambda p: True),
 ]
 
@@ -145,10 +163,12 @@ def scan_workspace() -> dict:
         if not p.is_file():
             continue
         rel = p.relative_to(ROOT)
-        rel_str = str(rel)
-        if rel.parts[0] in {".git", ".snapshots", "dist"}:
+        rel_str = rel.as_posix()
+        if rel.parts[0] in {".git", ".snapshots", "dist", ".debug-packets", ".venv-gpu", "node_modules"}:
             continue
         if rel.name == ".DS_Store" or "__pycache__" in rel.parts:
+            continue
+        if rel_str == "docs/voxbridge-architecture.html":
             continue
         if rel_str.startswith("src/vendor/"):
             vendor_bytes += p.stat().st_size
@@ -455,7 +475,11 @@ def load_debug_reports() -> dict:
             })
 
     # Empirically inspect sibling raw recordings folder (read-only) to show backlog size
-    raw_dir = ROOT.parent / "voxbridge user debug artefacts"
+    raw_dir = (
+        Path(os.environ["VOXBRIDGE_ARTEFACTS_DIR"])
+        if os.environ.get("VOXBRIDGE_ARTEFACTS_DIR")
+        else (ROOT.parent / "voxbridge user debug artefacts")
+    )
     raw_count = 0
     raw_bytes = 0
     if raw_dir.exists():
@@ -509,16 +533,66 @@ def compute_diff(prev_snap: dict | None, curr_scan: dict) -> dict | None:
     }
 
 
-def sync_dashboard_html(all_snapshots: list[dict], latest_id: str) -> bool:
-    if not DASHBOARD_HTML.exists():
+SNAPSHOT_MARKER_RE = re.compile(
+    r"/\* SNAPSHOTS_DATA_START \*/.*?/\* SNAPSHOTS_DATA_END \*/",
+    flags=re.DOTALL,
+)
+
+
+def load_embedded_dashboard_snapshots(html_path: Path) -> list[dict]:
+    if not html_path.is_file():
+        return []
+    try:
+        html = html_path.read_text(encoding="utf-8", errors="ignore")
+        m = SNAPSHOT_MARKER_RE.search(html)
+        if not m:
+            return []
+        block = m.group(0)
+        jm = re.search(r"const\s+SNAPSHOTS\s*=\s*(\[.*\])\s*;", block, flags=re.DOTALL)
+        if not jm:
+            return []
+        data = json.loads(jm.group(1))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def merge_snapshots(*sources: list[dict]) -> list[dict]:
+    """Merge snapshot lists in ascending number order, preferring later sources on duplicate id/fullHash."""
+    by_key: dict[str, dict] = {}
+    seen_hashes: dict[str, str] = {}
+    for src in sources:
+        for snap in src:
+            if not isinstance(snap, dict):
+                continue
+            snap_id = snap.get("id")
+            if not snap_id:
+                continue
+            full_hash = snap.get("git", {}).get("fullHash") or ""
+            if full_hash and full_hash in seen_hashes:
+                old_key = seen_hashes[full_hash]
+                # Prefer snapshot that includes rawFiles if replacing
+                existing = by_key.get(old_key, {})
+                if "rawFiles" in snap or "rawFiles" not in existing:
+                    if old_key != snap_id:
+                        by_key.pop(old_key, None)
+                    by_key[snap_id] = snap
+                    seen_hashes[full_hash] = snap_id
+                continue
+            by_key[snap_id] = snap
+            if full_hash:
+                seen_hashes[full_hash] = snap_id
+
+    return sorted(by_key.values(), key=lambda s: (int(s.get("number", 0)), s.get("isoTime", ""), s.get("id", "")))
+
+
+def sync_dashboard_html(all_snapshots: list[dict], latest_id: str, update_tracked: bool = False) -> bool:
+    template_path = LIVE_DASHBOARD_HTML if LIVE_DASHBOARD_HTML.exists() else TRACKED_DASHBOARD_HTML
+    if not template_path.exists():
         return False
     try:
-        html = DASHBOARD_HTML.read_text(encoding="utf-8")
-        marker_re = re.compile(
-            r"/\* SNAPSHOTS_DATA_START \*/.*?/\* SNAPSHOTS_DATA_END \*/",
-            flags=re.DOTALL,
-        )
-        if not marker_re.search(html):
+        html = template_path.read_text(encoding="utf-8")
+        if not SNAPSHOT_MARKER_RE.search(html):
             return False
 
         # Keep UI payload compact (omit rawFiles dict used only for server-side diffing)
@@ -528,11 +602,17 @@ def sync_dashboard_html(all_snapshots: list[dict], latest_id: str) -> bool:
             + json.dumps(ui_snaps, indent=2)
             + ";\n    /* SNAPSHOTS_DATA_END */"
         )
-        updated = marker_re.sub(lambda _m: replacement, html, count=1)
-        DASHBOARD_HTML.write_text(updated, encoding="utf-8")
+        updated = SNAPSHOT_MARKER_RE.sub(lambda _m: replacement, html, count=1)
 
-        DASHBOARD_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(DASHBOARD_HTML, DASHBOARD_ARCHIVE_DIR / f"{latest_id}.html")
+        LIVE_DASHBOARD_HTML.parent.mkdir(parents=True, exist_ok=True)
+        LIVE_DASHBOARD_HTML.write_text(updated, encoding="utf-8")
+
+        if update_tracked and TRACKED_DASHBOARD_HTML.exists() and TRACKED_DASHBOARD_HTML.resolve() != LIVE_DASHBOARD_HTML.resolve():
+            TRACKED_DASHBOARD_HTML.write_text(updated, encoding="utf-8")
+
+        if DASHBOARD_ARCHIVE_DIR is not None:
+            DASHBOARD_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(LIVE_DASHBOARD_HTML, DASHBOARD_ARCHIVE_DIR / f"{latest_id}.html")
         return True
     except PermissionError:
         return False
@@ -545,44 +625,48 @@ def main():
     parser.add_argument("--from-git", action="store_true", help="Read label & metadata from HEAD commit")
     parser.add_argument("--label", default="", help="Override snapshot label")
     parser.add_argument("--note", default="", help="Override snapshot note")
-    parser.add_argument("--sync-only", action="store_true", help="Sync existing .snapshots/ into dashboard HTML without creating a new snapshot")
+    parser.add_argument("--sync-only", action="store_true", help="Sync existing snapshots into dashboard HTML without creating a new snapshot")
+    parser.add_argument("--update-tracked-dashboard", action="store_true", help="Also write updated snapshot JSON back to tracked docs/voxbridge-architecture.html")
     args = parser.parse_args()
 
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     index = json.loads(INDEX_FILE.read_text(encoding="utf-8")) if INDEX_FILE.exists() else []
 
     def load_all_snapshots() -> list[dict]:
-        snaps = []
+        local_snaps = []
         for entry in index:
             p = SNAPSHOT_DIR / entry["file"]
             if p.exists():
-                snaps.append(json.loads(p.read_text(encoding="utf-8")))
-        return snaps
+                local_snaps.append(json.loads(p.read_text(encoding="utf-8")))
+        seeded_snaps = load_embedded_dashboard_snapshots(TRACKED_DASHBOARD_HTML)
+        return merge_snapshots(seeded_snaps, local_snaps)
 
     if args.sync_only:
         all_snaps = load_all_snapshots()
         if all_snaps:
-            synced = sync_dashboard_html(all_snaps, all_snaps[-1]["id"])
+            synced = sync_dashboard_html(all_snaps, all_snaps[-1]["id"], update_tracked=args.update_tracked_dashboard)
             print(f"Synced {len(all_snaps)} snapshot(s) to dashboard -> {'OK' if synced else 'skipped'}")
         return
 
     git_info = get_git_info()
     now = datetime.datetime.now()
-    next_num = len(index) + 1
-    short_hash = git_info.get("shortHash", "")
-    snap_id = f"snapshot-{next_num:03d}" + (f"-{short_hash}" if short_hash else "")
-
     prev_snaps = load_all_snapshots()
     prev_snap = prev_snaps[-1] if prev_snaps else None
+    next_num = max((int(s.get("number", 0)) for s in prev_snaps), default=0) + 1
+    short_hash = git_info.get("shortHash", "")
+    full_hash = git_info.get("fullHash", "")
+    snap_id = f"snapshot-{next_num:03d}" + (f"-{short_hash}" if short_hash else "")
 
-    # Avoid duplicating an identical commit snapshot if hook is re-run on same HEAD without changes
-    if args.from_git and prev_snap and short_hash and prev_snap.get("git", {}).get("fullHash") == git_info.get("fullHash"):
-        sync_dashboard_html(prev_snaps, prev_snap["id"])
-        print(f"Snapshot already recorded for commit {short_hash}.")
-        return
+    # Avoid duplicating an identical commit snapshot if hook is re-run or already seeded from docs/
+    if args.from_git and full_hash:
+        existing = next((s for s in prev_snaps if s.get("git", {}).get("fullHash") == full_hash), None)
+        if existing is not None:
+            synced = sync_dashboard_html(prev_snaps, existing["id"], update_tracked=args.update_tracked_dashboard)
+            print(f"Snapshot already recorded for commit {short_hash} ({existing['id']})" + (" · dashboard synced" if synced else ""))
+            return
 
     scan = scan_workspace()
-    diff = compute_diff(prev_snap, scan)
+    diff = compute_diff(prev_snap if prev_snap and "rawFiles" in prev_snap else None, scan)
     segments, file_tree = build_ui_tree_and_segments(scan, diff)
     user_stories = load_user_stories()
     debug_reports = load_debug_reports()
@@ -603,7 +687,7 @@ def main():
         "git": {
             "enabled": git_info.get("enabled", False),
             "shortHash": short_hash,
-            "fullHash": git_info.get("fullHash", ""),
+            "fullHash": full_hash,
             "branch": git_info.get("branch", ""),
             "tags": git_info.get("tags", []),
             "commitCount": git_info.get("commitCount", 0),
@@ -641,10 +725,13 @@ def main():
     })
     INDEX_FILE.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
 
-    all_snaps = prev_snaps + [snapshot]
-    synced = sync_dashboard_html(all_snaps, snap_id)
+    all_snaps = merge_snapshots(prev_snaps, [snapshot])
+    synced = sync_dashboard_html(all_snaps, snap_id, update_tracked=args.update_tracked_dashboard)
 
-    print(f"[VoxBridge Snapshot] Preserved {snap_id} ({scan['authoredFiles']} files, {scan['authoredLines']} lines)" + (f" · dashboard synced" if synced else " · archived in .snapshots/"))
+    print(
+        f"[VoxBridge Snapshot] Preserved {snap_id} ({scan['authoredFiles']} files, {scan['authoredLines']} lines)"
+        + (f" · dashboard synced ({LIVE_DASHBOARD_HTML.relative_to(ROOT) if LIVE_DASHBOARD_HTML.is_relative_to(ROOT) else LIVE_DASHBOARD_HTML})" if synced else " · archived in .snapshots/")
+    )
 
 
 if __name__ == "__main__":

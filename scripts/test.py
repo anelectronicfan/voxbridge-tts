@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Zero-dependency automated test suite for VoxBridge TTS.
-Runs in ~2 seconds using Python 3 + macOS JavaScriptCore (jsc).
+Runs in ~2 seconds using Python 3 + JavaScriptCore (jsc) or Node.js (node).
 
 Covers all agent-verifiable regression checks:
   1. Manifests, build artifacts, zip/xpi archives, and Kokoro vendor/WASM integrity
@@ -14,8 +14,10 @@ Covers all agent-verifiable regression checks:
 
 Usage:
   python3 scripts/test.py
+  python3 scripts/test.py --runtime node
 """
 
+import argparse
 import json
 import re
 import shutil
@@ -35,14 +37,25 @@ JSC_CANDIDATES = [
 ]
 
 
-def find_jsc() -> str:
-    for path in JSC_CANDIDATES:
-        if Path(path).is_file():
-            return path
-    found = shutil.which("jsc")
-    if found:
-        return found
-    raise RuntimeError("JavaScriptCore (jsc) binary not found on this machine.")
+def find_js_runtime(preferred: str = "auto") -> tuple[str, str]:
+    if preferred in ("auto", "jsc"):
+        for path in JSC_CANDIDATES:
+            if Path(path).is_file():
+                return ("jsc", path)
+        found = shutil.which("jsc")
+        if found:
+            return ("jsc", found)
+        if preferred == "jsc":
+            raise RuntimeError("JavaScriptCore (jsc) binary not found on this machine.")
+
+    if preferred in ("auto", "node"):
+        found_node = shutil.which("node")
+        if found_node:
+            return ("node", found_node)
+        if preferred == "node":
+            raise RuntimeError("Node.js (node) binary not found on PATH.")
+
+    raise RuntimeError("Neither JavaScriptCore (jsc) nor Node.js (node) was found on PATH.")
 
 
 def check_manifests_and_vendor():
@@ -126,7 +139,7 @@ def check_manifests_and_vendor():
     print(f"  PASS: {checks} manifest/artifact/vendor groups validated")
 
 
-def check_js_syntax(jsc: str):
+def check_js_syntax(runtime_kind: str, runtime_bin: str):
     print("\n=== Suite 2: Strict JS Syntax Validation (Chrome & Firefox dist) ===")
     checked = 0
     errors = []
@@ -138,11 +151,22 @@ def check_js_syntax(jsc: str):
             if "vendor" in js_file.parts:
                 continue
             checked += 1
-            if js_file.name == "content.bundle.js":
-                code = f"checkSyntax({str(js_file)!r});"
+            if runtime_kind == "jsc":
+                if js_file.name == "content.bundle.js":
+                    code = f"checkSyntax({str(js_file)!r});"
+                else:
+                    code = f"checkModuleSyntax(read({str(js_file)!r}));"
+                res = subprocess.run([runtime_bin, "-e", code], capture_output=True, text=True)
             else:
-                code = f"checkModuleSyntax(read({str(js_file)!r}));"
-            res = subprocess.run([jsc, "-e", code], capture_output=True, text=True)
+                if js_file.name == "content.bundle.js":
+                    res = subprocess.run([runtime_bin, "--check", str(js_file)], capture_output=True, text=True)
+                else:
+                    res = subprocess.run(
+                        [runtime_bin, "--input-type=module", "--check"],
+                        input=js_file.read_text(encoding="utf-8"),
+                        capture_output=True,
+                        text=True,
+                    )
             if res.returncode != 0:
                 errors.append((str(js_file.relative_to(ROOT)), (res.stderr or res.stdout).strip()))
 
@@ -151,7 +175,7 @@ def check_js_syntax(jsc: str):
             print(f"  FAIL: Syntax error in {rel}:\n{err}")
         sys.exit(1)
 
-    print(f"  PASS: All {checked} dist JS files passed strict syntax validation")
+    print(f"  PASS: All {checked} dist JS files passed strict syntax validation ({runtime_kind})")
 
 
 JS_TEST_HARNESS = r"""
@@ -2225,13 +2249,28 @@ async function testProvidersSuite() {
 """
 
 
-def run_js_suites(jsc: str):
-    script = JS_TEST_HARNESS.replace("__ROOT__", json.dumps(str(ROOT)))
+NODE_SHIM_PREAMBLE = r"""// Node.js compatibility shim for VoxBridge automated test harness
+const __fs = require('fs');
+globalThis.print = (...args) => console.log(...args);
+globalThis.read = (p) => __fs.readFileSync(p, 'utf8');
+globalThis.quit = (code = 0) => process.exit(code);
+Object.defineProperty(globalThis, 'navigator', {
+  value: {},
+  writable: true,
+  configurable: true,
+});
+"""
+
+
+def run_js_suites(runtime_kind: str, runtime_bin: str):
+    script = JS_TEST_HARNESS.replace("__ROOT__", json.dumps(ROOT.as_posix()))
+    if runtime_kind == "node":
+        script = NODE_SHIM_PREAMBLE + "\n" + script
     with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
         tf.write(script)
         tmp_path = Path(tf.name)
     try:
-        res = subprocess.run([jsc, str(tmp_path)], capture_output=True, text=True)
+        res = subprocess.run([runtime_bin, str(tmp_path)], capture_output=True, text=True)
         if res.stdout:
             print(res.stdout.rstrip())
         if res.stderr:
@@ -2247,10 +2286,20 @@ def run_js_suites(jsc: str):
 
 
 def main():
-    jsc = find_jsc()
+    parser = argparse.ArgumentParser(description="Run VoxBridge TTS automated regression suite.")
+    parser.add_argument(
+        "--runtime",
+        choices=("auto", "jsc", "node"),
+        default="auto",
+        help="JavaScript runtime to use (default: auto; prefers jsc, falls back to node).",
+    )
+    args = parser.parse_args()
+
+    runtime_kind, runtime_bin = find_js_runtime(args.runtime)
+    print(f"Using JS runtime: {runtime_kind} ({runtime_bin})")
     check_manifests_and_vendor()
-    check_js_syntax(jsc)
-    run_js_suites(jsc)
+    check_js_syntax(runtime_kind, runtime_bin)
+    run_js_suites(runtime_kind, runtime_bin)
     print("\nALL AUTOMATED TESTS PASSED!")
 
 
