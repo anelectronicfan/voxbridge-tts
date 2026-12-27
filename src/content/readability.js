@@ -461,7 +461,7 @@ function isEmbeddedYoutubeCard(el, root = null) {
       return true;
     }
     if (typeof el.querySelectorAll === 'function') {
-      const links = el.querySelectorAll('a');
+      const links = Array.from(el.querySelectorAll('a'));
       const hasYoutubeWatchLink = links.some((a) =>
         /youtube\.com\/(?:watch|shorts)|youtu\.be\//i.test(a.getAttribute('href') || '')
       );
@@ -1309,7 +1309,7 @@ export function detectPageSections(styleCache = new WeakMap(), options = {}) {
   // 4chan board index: expose individual visible threads alongside All Threads
   const delform = document.getElementById('delform');
   if (delform) {
-    const threads = delform.querySelectorAll('.thread');
+    const threads = Array.from(delform.querySelectorAll('.thread'));
     if (threads.length > 1) {
       for (const th of threads.slice(0, 3)) {
         tryAdd(th, 'thread');

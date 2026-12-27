@@ -57,7 +57,7 @@
       "story": "As the project owner, I want Git-tied visual snapshots, tracked user stories, and compact text summaries of large screen recordings stored in the repo so every chat shares clear context.",
       "source": "Provided (architecture chat)",
       "status": "verified",
-      "statusLabel": "Verified (DR-001–DR-007 + 7 Snapshots)",
+      "statusLabel": "Verified (DR-001–DR-010 + Auto Snapshots)",
       "relatedFiles": ["scripts/record-snapshot.py", "docs/user-stories.json", "docs/debug-reports/TEMPLATE.md"],
       "acceptance": "Git post-commit hook preserves snapshots automatically; user stories and distilled debug reports (including spoken commentary) appear in the interactive dashboard."
     },
@@ -106,30 +106,30 @@
       "title": "SPA route-change awareness & dedicated HUD Stop button",
       "story": "As a user browsing dynamic Single-Page Apps like YouTube Shorts, I want VoxBridge to detect route/page changes so stale chunks from a previous video don't persist in the HUD, and I want a dedicated Stop button on the player to reset playback cleanly without closing the HUD.",
       "source": "Provided (DR-010 live test & spoken feedback)",
-      "status": "in_progress",
-      "statusLabel": "Planned · Logged from DR-010",
+      "status": "verify",
+      "statusLabel": "Fix Built (218/218 Tests) · Needs Live Test",
       "relatedFiles": ["src/content/content.js", "src/content/audio-queue.js", "src/content/player-ui.js", "scripts/test.py"],
-      "acceptance": "Navigating across SPA routes (yt-navigate-finish, popstate, URL change) stops/invalidates stale queues or prompts a 1-click refresh; the floating HUD includes a dedicated Stop button distinct from Close."
+      "acceptance": "Built in 8491b55: SpaRouteWatcher monitors popstate/hashchange/yt-navigate-finish/500ms URL poll, invalidates stale queues into 'Page changed' state with 1-click Refresh banner, and HUD adds a dedicated Stop button distinct from Close. Ready for live YouTube Shorts test."
     },
     {
       "id": "US-12",
       "title": "Context-aware 'Read This Section' & hover-highlight in-player Section Switcher",
       "story": "As a user right-clicking a specific region of a page (like YouTube Shorts' Comments drawer div#anchored-panel or a sidebar), I want a 'Read This Section' menu option plus an in-player Section Indicator and sibling Section Switcher that highlights each DOM region on hover.",
       "source": "Provided (DR-010 spoken feedback)",
-      "status": "in_progress",
-      "statusLabel": "Planned · Logged from DR-010",
+      "status": "verify",
+      "statusLabel": "Fix Built (218/218 Tests) · Needs Live Test",
       "relatedFiles": ["src/background/index.js", "src/content/content.js", "src/content/readability.js", "src/content/player-ui.js", "scripts/test.py"],
-      "acceptance": "Right-clicking any container offers 'Read This Section' targeting that region; floating HUD displays the active section label and clickable sibling section chips that visually outline the matching DOM region on hover."
+      "acceptance": "Built in 8491b55 (+ NodeList guard fix): right-click menu offers 'Read This Section' & preset submenu targeting the clicked container; HUD displays active section label + clickable sibling chips with live DOM hover overlay. Ready for live test."
     },
     {
       "id": "US-13",
       "title": "Accessibility & reading verbosity presets (Clean Prose / Social / Full Accessibility)",
       "story": "As a user with either multitasking or accessibility needs, I want simple one-click reading verbosity presets (backed by expandable advanced toggles for emojis, hashtags, counts/dates, figure captions, YouTube Shorts chrome, and UI labels) exposed cleanly without clutter or performance loss.",
       "source": "Provided (DR-010 spoken feedback)",
-      "status": "in_progress",
-      "statusLabel": "Planned · Logged from DR-010",
+      "status": "verify",
+      "statusLabel": "Fix Built (218/218 Tests) · Needs Live Test",
       "relatedFiles": ["src/shared/constants.js", "src/shared/storage.js", "src/shared/text-processing.js", "src/content/readability.js", "src/options/options.html", "src/options/options.js", "scripts/test.py"],
-      "acceptance": "Options page exposes 3 recommended verbosity presets (Clean Prose, Social & Comments, Full Accessibility) plus collapsible granular toggles (strip emojis, hashtags, Shorts action buttons/counters, captions, URLs) honored live by readability.js and text-processing.js."
+      "acceptance": "Built in 8491b55: Options page adds Clean Prose / Social & Comments / Full Accessibility cards + collapsible granular toggles (emojis, hashtags, social metrics/Shorts chrome, captions, URLs, UI controls) wired live into readability.js and text-processing.js. Ready for live test."
     }
   ]
 }

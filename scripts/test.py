@@ -985,11 +985,24 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
       return true;
     }
     function matchesSingleOrList(el, sel) { return sel.split(',').some((s) => matchesSimple(el, s)); }
+    class MockNodeList {
+      constructor(items) {
+        this.length = items.length;
+        for (let i = 0; i < items.length; i++) this[i] = items[i];
+      }
+      item(i) { return this[i] || null; }
+      forEach(fn, thisArg) { for (let i = 0; i < this.length; i++) fn.call(thisArg, this[i], i, this); }
+      [Symbol.iterator]() {
+        let i = 0;
+        const self = this;
+        return { next() { return i < self.length ? { value: self[i++], done: false } : { value: undefined, done: true }; } };
+      }
+    }
     function matchSelectorAll(root, sel) {
       const out = [];
       const walk = (n) => { for (const c of n.childNodes) { if (c.nodeType === 1) { if (matchesSingleOrList(c, sel)) out.push(c); walk(c); } } };
       walk(root);
-      return out;
+      return new MockNodeList(out);
     }
     function findById(root, id) {
       for (const c of root.childNodes) { if (c.nodeType === 1) { if (c.id === id) return c; const f = findById(c, id); if (f) return f; } }

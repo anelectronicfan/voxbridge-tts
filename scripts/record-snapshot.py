@@ -61,7 +61,7 @@ FILE_META = {
     "scripts/build.py": (None, "Zero-dependency Python bundler that compiles src/ into dist/chrome/, dist/firefox/, .zip, and .xpi packages."),
     "scripts/fetch-kokoro-runtime.py": ("offscreen", "One-time downloader that fetches kokoro.mjs and ONNX Runtime WASM binaries into src/vendor/kokoro/ for MV3 compliance."),
     "scripts/record-snapshot.py": (None, "Git post-commit snapshot recorder that archives empirical codebase state and diffs automatically on every commit."),
-    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family automated regression runner (173 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
+    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family + DR-010 automated regression runner (218 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
     "README.md": (None, "Install, build, and local server connection instructions."),
     ".gitignore": (None, "Keeps generated dist/ builds, large downloaded Kokoro binaries, and local .snapshots/ out of Git history."),
     "docs/user-stories.json": (None, "Structured list of user stories (provided & inferred), statuses, related files, and acceptance criteria tracked across chats."),
@@ -310,11 +310,11 @@ def build_issues(git_info: dict) -> list:
     issues = [
         {
             "category": "verify",
-            "badge": "Open · DR-010",
-            "badgeClass": "status-issue",
-            "title": "YouTube Shorts SPA stale queue, Shorts chrome/emoji/hashtag noise & HUD Stop button (US-11/12/13)",
-            "file": "src/content/content.js · readability.js · player-ui.js",
-            "detail": "Navigating between Shorts leaves Short #1 chunks stuck in the HUD; Read Whole Page reads Save/Share/Remix/counters & emojis ('fishing pole'); right-click Comments needs 'Read This Section' + Section Switcher & Verbosity Presets.",
+            "badge": "Fix Built · Needs Live Test",
+            "badgeClass": "status-verify",
+            "title": "YouTube Shorts SPA guard, HUD Stop, Read This Section & Verbosity Presets (US-11/12/13)",
+            "file": "src/content/content.js · readability.js · player-ui.js · options/",
+            "detail": "Built in 8491b55 (+ NodeList audit fix): SpaRouteWatcher + Refresh banner, HUD Stop button, 'Read This Section' + hover-highlight Section Switcher, and 3 Verbosity Presets + 6 granular toggles (strip emojis/hashtags/Shorts chrome).",
         },
         {
             "category": "verify",
@@ -381,9 +381,9 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Automated test suite expanded to 173 assertions (US-09 Phase 1 + Fix Sprint)",
+            "title": "Automated test suite expanded to 218 assertions (US-09 + Fix Sprint + US-11/12/13)",
             "file": "scripts/test.py",
-            "detail": "Zero-dependency runner (173 JS assertions across 16 site-family fixtures + Kokoro/Queue/Highlighter regressions + manifest/WASM/syntax checks) runs in ~2 seconds.",
+            "detail": "Zero-dependency runner (218 JS assertions across 16 site-family fixtures + YouTube Shorts/Section Switcher/Verbosity/SPA + strict MockNodeList + Kokoro/Queue/Highlighter checks) runs in ~2 seconds.",
         })
 
     issues.append({
@@ -613,8 +613,8 @@ def main():
             "authoredFiles": scan["authoredFiles"],
             "providers": 6,
             "packageSize": scan["packageSize"],
-            "testsLabel": "173 / 173 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
-            "focusLabel": "DR-010 stories logged · US-11/12/13 ready",
+            "testsLabel": "218 / 218 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
+            "focusLabel": "US-11/12/13 built (218/218) · Ready for live test",
         },
         "diff": diff,
         "segments": segments,
