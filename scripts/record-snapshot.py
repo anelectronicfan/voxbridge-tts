@@ -310,6 +310,14 @@ def build_issues(git_info: dict) -> list:
     issues = [
         {
             "category": "verify",
+            "badge": "Open · DR-010",
+            "badgeClass": "status-issue",
+            "title": "YouTube Shorts SPA stale queue, Shorts chrome/emoji/hashtag noise & HUD Stop button (US-11/12/13)",
+            "file": "src/content/content.js · readability.js · player-ui.js",
+            "detail": "Navigating between Shorts leaves Short #1 chunks stuck in the HUD; Read Whole Page reads Save/Share/Remix/counters & emojis ('fishing pole'); right-click Comments needs 'Read This Section' + Section Switcher & Verbosity Presets.",
+        },
+        {
+            "category": "verify",
             "badge": "Fix Built · Needs Live Test",
             "badgeClass": "status-verify",
             "title": "Google AI Overview inline entity links, live YouTube cards & Wikipedia/4chan cleanup (DR-008, DR-009)",
@@ -363,9 +371,9 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Git versioning, automatic snapshots & distilled debug reports (DR-001–DR-009)",
+            "title": "Git versioning, automatic snapshots & distilled debug reports (DR-001–DR-010)",
             "file": ".git/hooks/post-commit · docs/debug-reports/",
-            "detail": f"Active on branch '{git_info.get('branch', 'main')}' with {git_info.get('commitCount', 1)} commit(s); 9 debug reports distilled into compact Markdown.",
+            "detail": f"Active on branch '{git_info.get('branch', 'main')}' with {git_info.get('commitCount', 1)} commit(s); 10 debug reports distilled into compact Markdown.",
         })
 
     if has_test_suite:
@@ -606,7 +614,7 @@ def main():
             "providers": 6,
             "packageSize": scan["packageSize"],
             "testsLabel": "173 / 173 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
-            "focusLabel": "67c65fe built · Ready for live re-test",
+            "focusLabel": "DR-010 stories logged · US-11/12/13 ready",
         },
         "diff": diff,
         "segments": segments,
