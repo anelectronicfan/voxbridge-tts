@@ -160,16 +160,18 @@ def check_js_syntax(runtime_kind: str, runtime_bin: str):
                     code = f"checkSyntax({str(js_file)!r});"
                 else:
                     code = f"checkModuleSyntax(read({str(js_file)!r}));"
-                res = subprocess.run([runtime_bin, "-e", code], capture_output=True, text=True)
+                res = subprocess.run([runtime_bin, "-e", code], capture_output=True, text=True, encoding="utf-8", errors="replace")
             else:
                 if js_file.name == "content.bundle.js":
-                    res = subprocess.run([runtime_bin, "--check", str(js_file)], capture_output=True, text=True)
+                    res = subprocess.run([runtime_bin, "--check", str(js_file)], capture_output=True, text=True, encoding="utf-8", errors="replace")
                 else:
                     res = subprocess.run(
                         [runtime_bin, "--input-type=module", "--check"],
                         input=js_file.read_text(encoding="utf-8"),
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
+                        errors="replace",
                     )
             if res.returncode != 0:
                 errors.append((str(js_file.relative_to(ROOT)), (res.stderr or res.stdout).strip()))
@@ -2583,7 +2585,7 @@ async function testAndroidMobileSuite() {
 NODE_SHIM_PREAMBLE = r"""// Node.js compatibility shim for VoxBridge automated test harness
 const __fs = require('fs');
 globalThis.print = (...args) => console.log(...args);
-globalThis.read = (p) => __fs.readFileSync(p, 'utf8');
+globalThis.read = (p) => __fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 globalThis.quit = (code = 0) => process.exit(code);
 Object.defineProperty(globalThis, 'navigator', {
   value: {},
@@ -2601,7 +2603,7 @@ def run_js_suites(runtime_kind: str, runtime_bin: str):
         tf.write(script)
         tmp_path = Path(tf.name)
     try:
-        res = subprocess.run([runtime_bin, str(tmp_path)], capture_output=True, text=True)
+        res = subprocess.run([runtime_bin, str(tmp_path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if res.stdout:
             print(res.stdout.rstrip())
         if res.stderr:
@@ -2617,6 +2619,13 @@ def run_js_suites(runtime_kind: str, runtime_bin: str):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     parser = argparse.ArgumentParser(description="Run VoxBridge TTS automated regression suite.")
     parser.add_argument(
         "--runtime",

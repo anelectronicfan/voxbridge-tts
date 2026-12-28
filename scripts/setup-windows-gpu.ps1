@@ -16,6 +16,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $VenvDir = Join-Path $RepoRoot '.venv-gpu'
 $ArtefactsDir = Join-Path (Split-Path $RepoRoot -Parent) 'voxbridge user debug artefacts'
