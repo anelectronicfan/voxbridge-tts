@@ -173,3 +173,83 @@ Using Antigravity's customization hierarchy (`.agents/` in repo = shared automat
      - Generic Git commit snapshot recorder + self-contained HTML dashboard template.
    - **Keep inside `voxbridge-tts` (Repo-Specific):**
      - `docs/user-stories.json` schema/stories, `FILE_META` architecture mapping in `record-snapshot.py`, and VoxBridge-specific QA checks (Kokoro 2x onset clipping, Browser Voice fallback, Google AI Overview / 4chan / YouTube Shorts DOM heuristics).
+
+---
+
+## 5. Android + Windows + Cloud VM Architecture Blueprint (`/grill-me` Delta over `main` `906dad7`)
+
+> **Already landed on `main` (`906dad7`):** `.agents/skills/debug-artefact-analyst/` (`SKILL.md`, `extract_debug_media.py`, `voxbridge-qa-checklist.md`), `.agents/environment.json` (installs `ffmpeg`, `ffprobe`, `jsc`, hooks, Kokoro, build), `AGENTS.md`, `.githooks/post-commit`, Node.js fallback in `scripts/test.py`, gitignored `.snapshots/voxbridge-architecture.html`, and `US-14` Firefox Android support.
+>
+> Everything below is the **exact incremental delta** agreed to extend that pipeline cleanly to an **Android phone + Google Drive unified inbox + GitHub Pages mobile dashboard**.
+
+```text
+┌────────────────────────────┐    ┌──────────────────────────────┐
+│ Android Phone              │    │ Windows RTX 5080 PC          │
+│ • Firefox Android tests    │    │ • OBS / Game Bar recordings  │
+│ • Spoken UX voice memos    │    │ • Desktop screenshots        │
+│ • Mobile screenshots       │    └──────────────┬───────────────┘
+│ (Share→Drive for quick     │                   │
+│  shots/memos + Wi-Fi       │                   │
+│  DriveSync/FolderSync for  │                   │
+│  large screen recordings)  │                   │
+└─────────────┬──────────────┘                   │
+              └────────────────┬─────────────────┘
+                               ▼
+         Google Drive: "VoxBridge Debug Artefacts/"
+           ├── inbox/       (unprocessed drops)
+           ├── processed/   (moved ONLY after PR branch push succeeds)
+           └── ignored/     (silent false-starts & non-runtime captures)
+                               │
+         Manual chat trigger from phone/PC: "process Drive inbox"
+                               ▼
+         Antigravity Remote Conversation (Cloud VM or Windows PC)
+           • gdrive plugin downloads inbox/ -> .debug-packets/_drive_inbox/
+           • extract_debug_media.py handles video, audio-only memos & images
+           • Read-only subagents (<= 3.5 MB each) + strict PII redaction
+           • Commits DR-NNN-*.md (kind + platform) to PR branch (`dr/DR-NNN`)
+           • Opens/updates GitHub PR -> moves Drive files out of inbox/
+                               │
+                    User merges PR into `main`
+                               ▼
+         GitHub Actions (on push to `main`)
+           • Appends new snapshot into voxbridge-architecture.html
+           • Deploys to GitHub Pages -> live mobile dashboard on Android
+```
+
+### Locked Design Decisions
+1. **Google Drive Unified Inbox (`inbox/` → `processed/` / `ignored/`):**
+   - Resolve `VoxBridge Debug Artefacts/inbox` dynamically by folder name via the `gdrive` plugin (with optional `VOXBRIDGE_DRIVE_INBOX_ID` env var override) so **zero personal Drive IDs are committed to Git**.
+   - Files remain in `inbox/` until the PR branch is pushed cleanly; only then does the analyst move each file to `processed/` (or `ignored/` for `-91 dB` silent false-starts and non-runtime OS/IDE screenshots).
+2. **Unified `DR-NNN` Stream (`kind` + `platform` Frontmatter):**
+   - Keep one stream (`docs/debug-reports/DR-NNN-*.md`) with two new frontmatter fields:
+     - `kind: recording | voice-note | screenshot`
+     - `platform: desktop | android`
+   - Pure spoken voice memos (`kind: voice-note`, `.m4a`/`.mp3`/`.ogg`/`.opus`/`.wav`) skip browser playback sections and focus on timestamped `## Spoken Commentary & Feedback` + `## Signals & Likely Area` + linked `US-xx` stories.
+3. **Strict PII Redaction by Default (Open-Source Safe):**
+   - Automatically mask personal names/Discord handles (`Friend 1`, `Friend 2`), Android notification banners, phone numbers, emails, private messages, and unrelated browser tabs before committing any `DR-NNN-*.md`.
+   - Move accidental OS/OAuth/notification-heavy non-runtime captures to `ignored/`.
+4. **Manual On-Demand Trigger + Dedicated PR Branch:**
+   - Triggered explicitly from phone or PC chat (`"process Drive inbox"`).
+   - Commits `docs/debug-reports/DR-NNN-*.md` (and optional `docs/user-stories.json` updates) onto a dedicated PR branch (e.g., `dr/DR-NNN` or `debug-reports`) and opens/updates a PR via `gh`. Never pushes directly to `main`; never touches `src/`.
+5. **Conflict-Free GitHub Pages Mobile Dashboard:**
+   - Never update tracked `docs/voxbridge-architecture.html` on feature or `dr/*` PR branches (prevents guaranteed 850 KB merge conflicts).
+   - Deploy via **GitHub Actions on push to `main`** to GitHub Pages so the interactive dashboard renders directly in the Android browser.
+   - **CI Snapshot Persistence Note:** Because `.snapshots/` is gitignored, `record-snapshot.py` in CI should seed historical snapshots from the existing `SNAPSHOTS` JSON inside `docs/voxbridge-architecture.html` (or compact tracked JSONs without `rawFiles`) before appending the new `main` commit snapshot and publishing to Pages.
+6. **Android Capture & Ergonomics (One-Time Device Setup):**
+   - Create `VoxBridge Debug Artefacts/{inbox,processed,ignored}` in Google Drive.
+   - Use Android `Share → Google Drive → inbox/` for quick screenshots & voice memos, plus Wi-Fi-only auto-sync (DriveSync / FolderSync) watching `Recordings/VoxBridge/` for large screen recordings.
+   - Record at `720p` (or lower native bitrate) with `Media and mic` enabled; run one 5-second sanity check if using Bluetooth earbuds or Discord voice chat (Android audio routing can mute internal TTS audio on some devices).
+
+### Exact Implementation Checklist (Delta on Top of `main` `906dad7`)
+1. **Extend `.agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py`:**
+   - Add audio-only voice memo extensions (`.m4a`, `.mp3`, `.ogg`, `.opus`, `.wav`): skip contact-sheet generation (`contact_sheets: []`), emit `<= 4 min` mono `16 kHz 32 kbps` MP3 chunks + `volumedetect` + optional `faster-whisper` index, and set `kind: "voice-note"` in `packet.json`.
+2. **Update `.agents/skills/debug-artefact-analyst/SKILL.md` & `references/voxbridge-qa-checklist.md`:**
+   - Add the Google Drive `inbox/` → `.debug-packets/_drive_inbox/` → PR branch (`dr/DR-NNN`) → `processed/` / `ignored/` workflow using the `gdrive` + `github` plugins.
+   - Add the mandatory **PII redaction rule** (names/handles/notifications/emails/unrelated tabs).
+   - Add **Android Firefox (`US-14`) QA checks** (mobile HUD viewport fit, touch targets, MediaSession lock-screen/notification controls, Android audio ducking/mic-vs-media capture, Kokoro-82M WASM memory stability).
+3. **Update `docs/debug-reports/TEMPLATE.md` & `scripts/record-snapshot.py`:**
+   - Add `kind` and `platform` frontmatter fields + PII reminder to `TEMPLATE.md`.
+   - Parse `kind`/`platform` in `record-snapshot.py`, and add a CI-friendly mode that hydrates prior snapshots from `docs/voxbridge-architecture.html` when `.snapshots/` is empty on a fresh GitHub Actions runner.
+4. **Add `.github/workflows/pages.yml`:**
+   - Trigger on push to `main`: generate updated `voxbridge-architecture.html` (as `index.html` + `voxbridge-architecture.html` in Pages artifact) and deploy via `actions/upload-pages-artifact` + `actions/deploy-pages` (enable **Pages → Source: GitHub Actions** in repo Settings).
+
