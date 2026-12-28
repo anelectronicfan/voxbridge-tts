@@ -72,7 +72,7 @@ FILE_META = {
     "scripts/install-hooks.py": (None, "Cross-platform installer that enables tracked Git hooks via `git config core.hooksPath .githooks`."),
     "scripts/process-debug-artefacts.py": (None, "Thin CLI wrapper invoking the skill's cross-platform ffmpeg + optional RTX 5080 Whisper preprocessor."),
     "scripts/setup-windows-gpu.ps1": (None, "Windows 11 + RTX 5080 (Blackwell sm_120) setup script for FFmpeg, faster-whisper CUDA venv, hooks, build, and tests."),
-    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family + DR-010 automated regression runner (218 JS assertions + manifest/WASM/syntax checks) supporting jsc and Node.js."),
+    "scripts/test.py": (None, "Zero-dependency 8-suite + 16-site-family + DR-010 + US-14 automated regression runner (270 JS assertions + manifest/WASM/syntax checks) supporting jsc and Node.js."),
     ".githooks/post-commit": (None, "Tracked cross-platform Git post-commit hook (macOS, Linux, Windows Git Bash) that runs scripts/record-snapshot.py."),
     ".agents/environment.json": (None, "Cloud/remote conversation bootstrap config installing jsc, ffmpeg, git hooks, Kokoro runtime, and building dist/."),
     ".agents/skills/debug-artefact-analyst/SKILL.md": (None, "Portable workspace skill defining the Gen 2 media-budgeted debug recording triage and DR-NNN reporting workflow."),
@@ -330,6 +330,14 @@ def build_issues(git_info: dict) -> list:
     issues = [
         {
             "category": "verify",
+            "badge": "Fix Built · Needs Live Android Test",
+            "badgeClass": "status-verify",
+            "title": "Android Firefox mobile support, MediaSession lock-screen controls & touch UX (US-14)",
+            "file": "scripts/build.py · src/background/index.js · browser-api.js · audio-queue.js · player-ui.js",
+            "detail": "Built in 09df674 (PR #3): gecko_android >= 120.0, guarded ext.contextMenus, port-stripped Tailscale/LAN host permissions, MediaSession lock-screen/earbud controls, touch-action dragging & mobile responsive sheets.",
+        },
+        {
+            "category": "verify",
             "badge": "Fix Built · Needs Live Test",
             "badgeClass": "status-verify",
             "title": "YouTube Shorts SPA guard, HUD Stop, Read This Section & Verbosity Presets (US-11/12/13)",
@@ -401,9 +409,9 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Automated test suite expanded to 218 assertions (US-09 + Fix Sprint + US-11/12/13)",
+            "title": "Automated test suite expanded to 270 assertions across jsc & Node.js (Suites 1–8)",
             "file": "scripts/test.py",
-            "detail": "Zero-dependency runner (218 JS assertions across 16 site-family fixtures + YouTube Shorts/Section Switcher/Verbosity/SPA + strict MockNodeList + Kokoro/Queue/Highlighter checks) runs in ~2 seconds.",
+            "detail": "Zero-dependency runner (270 JS assertions across 16 site-family fixtures + YouTube Shorts/Section Switcher/Verbosity/SPA + US-14 Android/MediaSession/Touch + strict MockNodeList + Kokoro/Queue/Highlighter) passing on both jsc and Node.js.",
         })
 
     issues.append({
@@ -697,8 +705,8 @@ def main():
             "authoredFiles": scan["authoredFiles"],
             "providers": 6,
             "packageSize": scan["packageSize"],
-            "testsLabel": "218 / 218 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
-            "focusLabel": "US-11/12/13 built (218/218) · Ready for live test",
+            "testsLabel": "270 / 270 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
+            "focusLabel": "US-11–14 built (270/270) · Ready for live test",
         },
         "diff": diff,
         "segments": segments,

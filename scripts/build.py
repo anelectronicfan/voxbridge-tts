@@ -107,7 +107,8 @@ def ensure_icons():
     ICONS_DIR.mkdir(parents=True, exist_ok=True)
     for sz in (16, 32, 48, 128):
         icon_path = ICONS_DIR / f"icon-{sz}.png"
-        icon_path.write_bytes(make_icon_png(sz))
+        if not icon_path.exists():
+            icon_path.write_bytes(make_icon_png(sz))
 
 
 def strip_esm_syntax(code: str) -> str:
