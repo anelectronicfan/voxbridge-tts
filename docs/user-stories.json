@@ -170,6 +170,16 @@
       "statusLabel": "Proposed Backlog",
       "relatedFiles": ["src/manifest.base.json", "src/popup/popup.html", "src/options/options.html", "src/shared/constants.js", "README.md", "scripts/build.py"],
       "acceptance": "A final replacement name is approved; all user-visible branding, extension metadata, menus, documentation, build artifacts, and test expectations are updated without changing provider behavior or stored user settings unless a migration is explicitly designed."
+    },
+    {
+      "id": "US-18",
+      "title": "Persistent Windows development install with one-click rebuild and reload",
+      "story": "As a developer testing VoxBridge on Windows, I want the unpacked extension to remain available after closing and reopening my browser or computer, with a simple update/reload workflow after rebuilding, so I do not have to repeatedly browse to and load the package directory.",
+      "source": "Provided (user request)",
+      "status": "planned",
+      "statusLabel": "Proposed Backlog",
+      "relatedFiles": ["scripts/build.py", "README.md", "dist/chrome/", "dist/firefox/"],
+      "acceptance": "Provide a documented and/or scripted developer workflow that keeps Chromium development installs persistent, makes rebuild-and-reload one click or one command, clearly handles Firefox's temporary-add-on persistence limitation, and never overwrites user settings or production/browser-store installation paths."
     }
   ]
 }
