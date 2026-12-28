@@ -161,7 +161,10 @@ def build_manifest(target: str) -> dict:
             "gecko": {
                 "id": "voxbridge-tts@local.dev",
                 "strict_min_version": "115.0",
-            }
+            },
+            "gecko_android": {
+                "strict_min_version": "120.0",
+            },
         }
     else:
         raise ValueError(f"Unknown target: {target}")

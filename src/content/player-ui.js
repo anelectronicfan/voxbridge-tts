@@ -70,6 +70,7 @@ const PLAYER_CSS = `
     gap: 8px;
     padding: 10px 12px 8px;
     cursor: grab;
+    touch-action: none;
     border-bottom: 1px solid var(--vb-border);
   }
   .vb-header:active { cursor: grabbing; }
@@ -420,6 +421,69 @@ const PLAYER_CSS = `
     opacity: 0.45;
     cursor: default;
   }
+
+  @media (max-width: 480px) {
+    .vb-shell {
+      width: calc(100vw - 16px);
+      max-width: calc(100vw - 16px);
+      border-radius: 14px;
+    }
+    .vb-header {
+      padding: 9px 10px 7px;
+    }
+    .vb-body {
+      padding: 8px 10px 10px;
+      gap: 8px;
+    }
+    .vb-icon-btn {
+      width: 34px;
+      height: 34px;
+    }
+    .vb-controls {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .vb-btn {
+      height: 38px;
+      min-width: 38px;
+      padding: 0 10px;
+    }
+    .vb-btn-primary {
+      width: 44px;
+      height: 40px;
+    }
+    .vb-select {
+      height: 36px;
+      font-size: 13px;
+    }
+    .vb-preset-row {
+      flex-wrap: wrap;
+    }
+    .vb-preset-select {
+      flex: 1 1 160px;
+    }
+    .vb-chunk-select {
+      flex: 0 1 120px;
+      width: auto;
+      min-width: 100px;
+    }
+    .vb-section-chips {
+      gap: 6px;
+    }
+    .vb-section-chip {
+      padding: 5px 10px;
+      font-size: 12px;
+      max-width: calc(50% - 4px);
+    }
+    .vb-sentence-box {
+      max-height: 58px;
+      font-size: 12.5px;
+    }
+    .vb-transcript-item {
+      padding: 9px 10px;
+      font-size: 12.5px;
+    }
+  }
 `;
 
 const ICONS = {
@@ -569,6 +633,16 @@ export class FloatingPlayerUI {
     host.style.bottom = 'auto';
     host.style.left = 'auto';
 
+    if (typeof window !== 'undefined' && window.innerWidth <= 480) {
+      host.style.left = '8px';
+      if (corner === 'top-right') {
+        host.style.top = '8px';
+      } else {
+        host.style.bottom = '8px';
+      }
+      return;
+    }
+
     if (corner === 'bottom-left') {
       host.style.bottom = '20px';
       host.style.left = '20px';
@@ -626,32 +700,53 @@ export class FloatingPlayerUI {
     let startY = 0;
     let startLeft = 0;
     let startTop = 0;
+    let dragWidth = 0;
+    let dragHeight = 0;
 
     this.els.header.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('button')) return;
+      if (e.target?.closest?.('button')) return;
       dragging = true;
       const rect = this.host.getBoundingClientRect();
       startX = e.clientX;
       startY = e.clientY;
       startLeft = rect.left;
       startTop = rect.top;
+      dragWidth = rect.width;
+      dragHeight = rect.height;
       this.host.style.right = 'auto';
       this.host.style.bottom = 'auto';
       this.host.style.left = `${startLeft}px`;
       this.host.style.top = `${startTop}px`;
-      this.els.header.setPointerCapture(e.pointerId);
+      try {
+        this.els.header.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic/unsupported pointers
+      }
     });
 
     this.els.header.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const nextLeft = Math.max(8, Math.min(window.innerWidth - 100, startLeft + (e.clientX - startX)));
-      const nextTop = Math.max(8, Math.min(window.innerHeight - 60, startTop + (e.clientY - startY)));
+      const liveRect = this.host.getBoundingClientRect();
+      const hostWidth = liveRect.width || dragWidth || 348;
+      const hostHeight = liveRect.height || dragHeight || 160;
+      const margin = 8;
+      const maxLeft = Math.max(margin, window.innerWidth - hostWidth - margin);
+      const maxTop = Math.max(margin, window.innerHeight - Math.min(hostHeight, 60) - margin);
+      const nextLeft = Math.max(margin, Math.min(maxLeft, startLeft + (e.clientX - startX)));
+      const nextTop = Math.max(margin, Math.min(maxTop, startTop + (e.clientY - startY)));
       this.host.style.left = `${nextLeft}px`;
       this.host.style.top = `${nextTop}px`;
     });
 
-    const stopDrag = () => {
+    const stopDrag = (e) => {
       dragging = false;
+      try {
+        if (e?.pointerId !== undefined) {
+          this.els.header.releasePointerCapture?.(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
     };
     this.els.header.addEventListener('pointerup', stopDrag);
     this.els.header.addEventListener('pointercancel', stopDrag);
@@ -789,12 +884,30 @@ export class FloatingPlayerUI {
       chip.dataset.sectionId = sec.id;
       chip.textContent = sec.label;
       chip.title = `Switch to ${sec.label}`;
-      chip.addEventListener('mouseenter', () => this.callbacks.onHoverSection?.(sec.id));
-      chip.addEventListener('focus', () => this.callbacks.onHoverSection?.(sec.id));
-      chip.addEventListener('mouseleave', () => this.callbacks.onLeaveSection?.());
+      let lastPointerType = 'mouse';
+      chip.addEventListener('pointerdown', (e) => {
+        lastPointerType = e?.pointerType || 'mouse';
+        if (lastPointerType === 'touch') {
+          this.callbacks.onLeaveSection?.();
+        }
+      });
+      chip.addEventListener('pointerenter', (e) => {
+        lastPointerType = e?.pointerType || 'mouse';
+        if (lastPointerType === 'touch') return;
+        this.callbacks.onHoverSection?.(sec.id);
+      });
+      chip.addEventListener('pointerleave', () => this.callbacks.onLeaveSection?.());
+      chip.addEventListener('pointercancel', () => this.callbacks.onLeaveSection?.());
+      chip.addEventListener('focus', () => {
+        if (lastPointerType === 'touch') return;
+        this.callbacks.onHoverSection?.(sec.id);
+      });
       chip.addEventListener('blur', () => this.callbacks.onLeaveSection?.());
       chip.addEventListener('click', () => {
         this.callbacks.onLeaveSection?.();
+        if (lastPointerType === 'touch') {
+          chip.blur?.();
+        }
         this.callbacks.onSelectSection?.(sec.id);
       });
       this.els.sectionChips.appendChild(chip);

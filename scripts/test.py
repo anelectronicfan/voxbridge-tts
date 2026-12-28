@@ -91,6 +91,10 @@ def check_manifests_and_vendor():
                 assert (d / script).is_file(), f"firefox: missing background script {script}"
             assert "offscreen" not in m.get("permissions", []), "firefox: should not request offscreen"
             assert "gecko" in m.get("browser_specific_settings", {}), "firefox: missing gecko settings"
+            assert "gecko_android" in m.get("browser_specific_settings", {}), "firefox: missing gecko_android settings"
+            assert (
+                m["browser_specific_settings"]["gecko_android"].get("strict_min_version") == "120.0"
+            ), "firefox: gecko_android strict_min_version != 120.0"
         checks += 1
 
     # Verify packaged archives are valid zip files
@@ -2229,10 +2233,337 @@ async function testProvidersSuite() {
   print('  PASS: Voicebox, OpenAI-compatible, and Custom HTTP adapters verified');
 }
 
+// ============================================================================
+// Suite 8: US-14 Android Firefox Support, MediaSession Controls & Touch UX
+// ============================================================================
+async function testAndroidMobileSuite() {
+  print('\n=== Suite 8: US-14 Android Firefox, MediaSession & Touch UX ===');
+  const prevBrowser = globalThis.browser;
+  const prevChrome = globalThis.chrome;
+  const prevUrl = globalThis.URL;
+  const prevMediaMetadata = globalThis.MediaMetadata;
+  const prevNavigator = globalThis.navigator;
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+
+  try {
+    // 8a: background/index.js safely handles missing ext.contextMenus (Firefox for Android)
+    globalThis.browser = {
+      runtime: {
+        onInstalled: { addListener: () => {} },
+        onStartup: { addListener: () => {} },
+        onMessage: { addListener: () => {} },
+        openOptionsPage: () => {},
+      },
+      storage: {
+        local: {
+          get: async () => ({}),
+          set: async () => {},
+        },
+        onChanged: { addListener: () => {} },
+      },
+      tabs: {
+        query: async () => [],
+        sendMessage: async () => ({}),
+      },
+    };
+    let bgErr = null;
+    try {
+      const bgMod = new Function(
+        stripEsm('src/shared/browser-api.js') + '\n' +
+        stripEsm('src/shared/constants.js') + '\n' +
+        'const console = { error: () => {}, warn: () => {}, log: () => {} };\n' +
+        'const loadConfig = async () => createDefaultConfig();\n' +
+        'const saveConfig = async (c) => c;\n' +
+        'const resolvePresetAndProvider = () => ({ preset: null, provider: null });\n' +
+        'const testProviderConnection = async () => ({ ok: true });\n' +
+        'const listProviderVoices = async () => [];\n' +
+        'const synthesizeWithProvider = async () => ({ ok: true });\n' +
+        'const cancelProviderSynthesis = () => {};\n' +
+        'const triggerVoiceboxHandoff = async () => ({ ok: true });\n' +
+        stripEsm('src/background/index.js') + '\n' +
+        'return { createMenuItem, removeAllMenus, rebuildContextMenus };'
+      )();
+      await bgMod.createMenuItem({ id: 'x', title: 'X' });
+      await bgMod.removeAllMenus();
+      await bgMod.rebuildContextMenus();
+    } catch (err) {
+      bgErr = err;
+    }
+    assertEq(bgErr, null, 'US-14: background/index.js loads & runs safely when ext.contextMenus is missing');
+
+    // 8b: Tailscale/LAN requestHostPermission strips port & calls Promise-only browser.permissions.request with 1 arg
+    if (typeof globalThis.URL !== 'function') {
+      globalThis.URL = class MockURL {
+        constructor(raw) {
+          const m = String(raw).match(/^(https?:)\/\/(\[[^\]]+\]|[^/:?#]+)(?::\d+)?(?:[/?#]|$)/i);
+          if (!m) throw new Error('Invalid URL: ' + raw);
+          this.protocol = m[1].toLowerCase();
+          this.hostname = m[2].toLowerCase();
+        }
+      };
+    }
+    const permCalls = [];
+    globalThis.browser = {
+      permissions: {
+        request(opts) {
+          if (arguments.length > 1) {
+            throw new Error('Firefox Promise-only permissions.request called with callback arg');
+          }
+          permCalls.push(opts);
+          return Promise.resolve(true);
+        },
+        contains: () => Promise.resolve(true),
+      },
+    };
+    const apiWithPerm = new Function(
+      stripEsm('src/shared/browser-api.js') + '\n' +
+      'return { requestHostPermission };'
+    )();
+    const tailscaleOk = await apiWithPerm.requestHostPermission('http://100.64.1.2:8880/v1');
+    assertEq(tailscaleOk, true, 'US-14: Tailscale URL requestHostPermission resolves true');
+    assertEq(permCalls.length, 1, 'US-14: Tailscale URL triggers permissions.request once');
+    assertEq(permCalls[0]?.origins?.[0], 'http://100.64.1.2/*', 'US-14: match pattern strips port number (:8880)');
+
+    const localOk = await apiWithPerm.requestHostPermission('http://127.0.0.1:8880/v1');
+    assertEq(localOk, true, 'US-14: localhost URL requestHostPermission resolves true');
+    assertEq(permCalls.length, 1, 'US-14: localhost skips optional permissions.request');
+
+    globalThis.browser = {};
+    const apiNoPerm = new Function(
+      stripEsm('src/shared/browser-api.js') + '\n' +
+      'return { requestHostPermission };'
+    )();
+    const noPermOk = await apiNoPerm.requestHostPermission('http://100.64.1.2:8880/v1');
+    assertEq(noPermOk, true, 'US-14: missing permissions.request resolves true gracefully');
+
+    // 8c: AudioQueue navigator.mediaSession lifecycle & lock-screen handlers
+    delete globalThis.browser;
+    const msHandlers = {};
+    const msState = { playbackState: 'none', metadata: null };
+    globalThis.MediaMetadata = class MockMediaMetadata {
+      constructor(init) {
+        Object.assign(this, init);
+      }
+    };
+    globalThis.document = { title: 'Mobile Test Article' };
+    globalThis.navigator = {
+      userAgent: 'Firefox/130 Android',
+      mediaSession: {
+        get playbackState() { return msState.playbackState; },
+        set playbackState(v) { msState.playbackState = v; },
+        get metadata() { return msState.metadata; },
+        set metadata(v) { msState.metadata = v; },
+        setActionHandler(action, fn) {
+          msHandlers[action] = fn;
+        },
+      },
+    };
+
+    let resolveFirstSynth = null;
+    let synthCount = 0;
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: (msg, cb) => {
+          if (msg.type === 'VOXBRIDGE_KOKORO_CANCEL') {
+            cb && cb({ ok: true });
+            return;
+          }
+          synthCount++;
+          if (synthCount === 1) {
+            new Promise((r) => { resolveFirstSynth = r; }).then((res) => cb && cb(res));
+            return;
+          }
+          Promise.resolve({ ok: true, audioBase64: btoa('ok'), mimeType: 'audio/wav', generatedSpeed: 1.0 })
+            .then((res) => cb && cb(res));
+        },
+      },
+    };
+
+    const aqMod = new Function(
+      stripEsm('src/shared/browser-api.js') + '\n' +
+      stripEsm('src/shared/constants.js') + '\n' +
+      stripEsm('src/shared/text-processing.js') + '\n' +
+      stripEsm('src/content/audio-queue.js') + '\n' +
+      'return { AudioQueue, createDefaultConfig };'
+    )();
+    const q = new aqMod.AudioQueue({});
+    let holdResolve = null;
+    let markFirstPlaying = null;
+    const firstPlaying = new Promise((r) => { markFirstPlaying = r; });
+    q.playAudioPayload = () => {
+      if (markFirstPlaying) {
+        markFirstPlaying();
+        markFirstPlaying = null;
+      }
+      return new Promise((r) => { holdResolve = r; });
+    };
+    const cfg = aqMod.createDefaultConfig();
+    cfg.presets.find((p) => p.id === 'preset-kokoro-browser').prefetchCount = 0;
+
+    q.start('First mobile sentence. Second mobile sentence.', {
+      config: cfg,
+      presetId: 'preset-kokoro-browser',
+    });
+    await Promise.resolve();
+    assertEq(q.status, 'loading', 'US-14: Queue enters loading before MediaSession resolves');
+    assertEq(msState.playbackState, 'paused', 'US-14: MediaSession playbackState is paused while loading');
+    assertEq(typeof msHandlers.play, 'function', 'US-14: MediaSession play handler registered');
+    assertEq(typeof msHandlers.pause, 'function', 'US-14: MediaSession pause handler registered');
+    assertEq(typeof msHandlers.previoustrack, 'function', 'US-14: MediaSession previoustrack handler registered');
+    assertEq(typeof msHandlers.nexttrack, 'function', 'US-14: MediaSession nexttrack handler registered');
+    assertEq(typeof msHandlers.stop, 'function', 'US-14: MediaSession stop handler registered');
+    assertEq(msState.metadata?.title, 'Mobile Test Article', 'US-14: MediaMetadata title uses page title');
+    assertEq(msState.metadata?.album, 'Chunk 1 / 2', 'US-14: MediaMetadata album tracks Chunk 1 / 2');
+
+    resolveFirstSynth({ ok: true, audioBase64: btoa('chunk0'), mimeType: 'audio/wav', generatedSpeed: 1.0 });
+    await firstPlaying;
+    assertEq(q.status, 'playing', 'US-14: Queue transitions to playing');
+    assertEq(msState.playbackState, 'playing', 'US-14: MediaSession playbackState syncs to playing');
+    assert(Boolean(msState.metadata?.artist), 'US-14: MediaMetadata artist populated with preset name');
+
+    msHandlers.pause();
+    assertEq(q.status, 'paused', 'US-14: MediaSession pause handler pauses queue');
+    assertEq(msState.playbackState, 'paused', 'US-14: MediaSession playbackState updates to paused');
+
+    msHandlers.play();
+    await Promise.resolve();
+    await Promise.resolve();
+    assertEq(q.status, 'playing', 'US-14: MediaSession play handler resumes queue');
+    assertEq(msState.playbackState, 'playing', 'US-14: MediaSession playbackState returns to playing');
+
+    msHandlers.nexttrack();
+    globalThis.__flushTimers();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assertEq(q.currentIndex, 1, 'US-14: MediaSession nexttrack advances to chunk 1');
+    assertEq(msState.metadata?.album, 'Chunk 2 / 2', 'US-14: MediaMetadata album updates to Chunk 2 / 2');
+
+    msHandlers.previoustrack();
+    globalThis.__flushTimers();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assertEq(q.currentIndex, 0, 'US-14: MediaSession previoustrack returns to chunk 0');
+
+    msHandlers.stop();
+    assertEq(q.status, 'idle', 'US-14: MediaSession stop resets queue to idle');
+    assertEq(msState.playbackState, 'none', 'US-14: stop() resets MediaSession playbackState to none');
+    assertEq(msState.metadata, null, 'US-14: stop() clears MediaSession metadata');
+    assertEq(msHandlers.play, null, 'US-14: stop() clears play handler');
+    assertEq(msHandlers.pause, null, 'US-14: stop() clears pause handler');
+    assertEq(msHandlers.previoustrack, null, 'US-14: stop() clears previoustrack handler');
+    assertEq(msHandlers.nexttrack, null, 'US-14: stop() clears nexttrack handler');
+    assertEq(msHandlers.stop, null, 'US-14: stop() clears stop handler');
+
+    q.start('Fresh sentence after stop.', { config: cfg, presetId: 'preset-kokoro-browser' });
+    await Promise.resolve();
+    assertEq(typeof msHandlers.stop, 'function', 'US-14: handlers re-register on new session');
+    q.invalidateForRouteChange();
+    assertEq(q.status, 'stale', 'US-14: invalidateForRouteChange marks queue stale');
+    assertEq(msState.playbackState, 'none', 'US-14: invalidateForRouteChange resets playbackState to none');
+    assertEq(msState.metadata, null, 'US-14: invalidateForRouteChange clears metadata');
+    assertEq(msHandlers.play, null, 'US-14: invalidateForRouteChange clears play handler');
+    assertEq(msHandlers.stop, null, 'US-14: invalidateForRouteChange clears stop handler');
+    if (holdResolve) holdResolve();
+
+    // 8d: Touch CSS, drag clamping & touch-safe Section Switcher chips
+    const playerUiSrc = read(ROOT + '/src/content/player-ui.js');
+    const popupCssSrc = read(ROOT + '/src/popup/popup.css');
+    assert(/\.vb-header\s*\{[^}]*touch-action:\s*none;/s.test(playerUiSrc), 'US-14: .vb-header sets touch-action: none');
+    assert(playerUiSrc.includes('@media (max-width: 480px)'), 'US-14: player-ui.js includes mobile responsive breakpoint');
+    assert(popupCssSrc.includes('max-width: 100vw'), 'US-14: popup.css includes max-width: 100vw');
+    assert(popupCssSrc.includes('box-sizing: border-box'), 'US-14: popup.css includes box-sizing: border-box');
+
+    globalThis.window = { innerWidth: 360, innerHeight: 740 };
+    const makeEl = () => {
+      const listeners = {};
+      return {
+        style: {},
+        className: '',
+        dataset: {},
+        children: [],
+        textContent: '',
+        title: '',
+        classList: {
+          add() {},
+          remove() {},
+          toggle() {},
+        },
+        addEventListener(ev, fn) {
+          (listeners[ev] = listeners[ev] || []).push(fn);
+        },
+        dispatch(ev, arg = {}) {
+          for (const fn of (listeners[ev] || [])) fn(arg);
+        },
+        appendChild(c) { this.children.push(c); },
+        set innerHTML(_v) { this.children = []; },
+        setPointerCapture() {},
+        releasePointerCapture() {},
+        getBoundingClientRect() { return { left: 8, top: 500, width: 344, height: 180 }; },
+      };
+    };
+    globalThis.document = { createElement: () => makeEl() };
+    const uiMod = new Function(stripEsm('src/content/player-ui.js') + '\nreturn { FloatingPlayerUI };')();
+    const hoverCalls = [];
+    let leaveCalls = 0;
+    let selectedSec = null;
+    const ui = new uiMod.FloatingPlayerUI({
+      onHoverSection: (id) => hoverCalls.push(id),
+      onLeaveSection: () => { leaveCalls++; },
+      onSelectSection: (id) => { selectedSec = id; },
+    });
+    ui.host = makeEl();
+    ui.els = {
+      header: makeEl(),
+      sectionBar: makeEl(),
+      sectionLabel: makeEl(),
+      sectionChips: makeEl(),
+    };
+    ui.applyCornerPosition(ui.host, 'bottom-right');
+    assertEq(ui.host.style.left, '8px', 'US-14: narrow viewport positions player 8px from left');
+    assertEq(ui.host.style.bottom, '8px', 'US-14: narrow viewport positions player 8px from bottom');
+
+    ui.enableDragging();
+    ui.els.header.dispatch('pointerdown', { pointerId: 1, clientX: 50, clientY: 510, target: { closest: () => null } });
+    ui.els.header.dispatch('pointermove', { pointerId: 1, clientX: 350, clientY: 510 });
+    ui.els.header.dispatch('pointerup', { pointerId: 1 });
+    assertEq(ui.host.style.left, '8px', 'US-14: drag clamps horizontally using actual player width on 360px screen');
+
+    ui.setSections([{ id: 'sec-comments', label: 'Comments' }], 'sec-main', 'Main');
+    const chip = ui.els.sectionChips.children[0];
+    let blurred = false;
+    chip.blur = () => { blurred = true; };
+    chip.dispatch('pointerdown', { pointerType: 'touch' });
+    chip.dispatch('pointerenter', { pointerType: 'touch' });
+    chip.dispatch('focus');
+    chip.dispatch('click');
+    assertEq(hoverCalls.length, 0, 'US-14: touch tap on section chip does not trigger stuck hover overlay');
+    assert(leaveCalls >= 2, 'US-14: touch tap clears any section overlay');
+    assertEq(selectedSec, 'sec-comments', 'US-14: touch tap still selects the section');
+    assertEq(blurred, true, 'US-14: touch tap blurs section chip');
+
+    chip.dispatch('pointerenter', { pointerType: 'mouse' });
+    assertEq(hoverCalls[0], 'sec-comments', 'US-14: mouse hover still triggers section overlay');
+
+    print('  PASS: US-14 contextMenus guards, LAN permissions, MediaSession & touch UX verified');
+  } finally {
+    if (prevBrowser === undefined) delete globalThis.browser; else globalThis.browser = prevBrowser;
+    if (prevChrome === undefined) delete globalThis.chrome; else globalThis.chrome = prevChrome;
+    if (prevUrl === undefined) delete globalThis.URL; else globalThis.URL = prevUrl;
+    if (prevMediaMetadata === undefined) delete globalThis.MediaMetadata; else globalThis.MediaMetadata = prevMediaMetadata;
+    if (prevNavigator === undefined) delete globalThis.navigator; else globalThis.navigator = prevNavigator;
+    if (prevDocument === undefined) delete globalThis.document; else globalThis.document = prevDocument;
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+  }
+}
+
 (async () => {
   await testKokoroSuite();
   await testAudioQueueSuite();
   await testProvidersSuite();
+  await testAndroidMobileSuite();
 
   print('\n========================================');
   print('JS Suites Summary: ' + passed + ' passed, ' + failed + ' failed');

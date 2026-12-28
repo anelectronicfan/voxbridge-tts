@@ -362,10 +362,11 @@ providersList.addEventListener('click', async (e) => {
   if (action === 'test') {
     const out = document.getElementById(`card-test-${prov.id}`);
     if (out) out.textContent = 'Testing connection…';
-    if (prov.baseUrl) await requestHostPermission(prov.baseUrl);
+    const granted = prov.baseUrl ? await requestHostPermission(prov.baseUrl) : true;
     const res = await sendRuntimeMessage({ type: MSG.TEST_PROVIDER, provider: prov });
     if (out) {
-      out.textContent = `${res?.ok ? '✓ ' : '✗ '}${res?.message || ''}`;
+      const suffix = !res?.ok && !granted ? ' — host permission not granted' : '';
+      out.textContent = `${res?.ok ? '✓ ' : '✗ '}${res?.message || ''}${suffix}`;
       out.style.color = res?.ok ? '#22c55e' : '#f87171';
     }
   } else if (action === 'edit') {
@@ -418,26 +419,25 @@ document.getElementById('btn-test-provider-form').addEventListener('click', asyn
   prTestResult.className = 'test-result full-span';
   prTestResult.textContent = 'Testing connection…';
 
-  if (prov.baseUrl) {
-    await requestHostPermission(prov.baseUrl);
-  }
+  const granted = prov.baseUrl ? await requestHostPermission(prov.baseUrl) : true;
   const res = await sendRuntimeMessage({ type: MSG.TEST_PROVIDER, provider: prov });
+  const suffix = !res?.ok && !granted ? ' — host permission not granted' : '';
   prTestResult.className = `test-result full-span ${res?.ok ? 'ok' : 'err'}`;
-  prTestResult.textContent = `${res?.ok ? '✓ ' : '✗ '}${res?.message || 'Test completed'}`;
+  prTestResult.textContent = `${res?.ok ? '✓ ' : '✗ '}${res?.message || 'Test completed'}${suffix}`;
 });
 
 providerForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const nextProv = collectProviderFromForm();
-  if (nextProv.baseUrl) {
-    await requestHostPermission(nextProv.baseUrl);
-  }
+  const granted = nextProv.baseUrl ? await requestHostPermission(nextProv.baseUrl) : true;
   const idx = config.providers.findIndex((p) => p.id === nextProv.id);
   if (idx >= 0) config.providers[idx] = nextProv;
   else config.providers.push(nextProv);
 
   providerEditor.classList.add('hidden');
-  await persist('Provider saved');
+  await persist(
+    granted ? 'Provider saved' : 'Provider saved (grant host permission when testing if blocked)'
+  );
 });
 
 // ======================== GENERAL SETTINGS ========================

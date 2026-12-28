@@ -59,6 +59,7 @@ export class AudioQueue {
     this.webAudioRateAtStart = 1.0;
     this.webAudioPausedOffset = 0;
     this.webSpeechUtterance = null;
+    this.mediaSessionActive = false;
   }
 
   clearSkipDebounce() {
@@ -141,7 +142,103 @@ export class AudioQueue {
     this.chunkOffsets = offsets;
   }
 
+  getMediaSession() {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return null;
+    return navigator.mediaSession || null;
+  }
+
+  registerMediaSessionHandlers() {
+    const ms = this.getMediaSession();
+    if (!ms) return;
+    this.mediaSessionActive = true;
+    if (typeof ms.setActionHandler !== 'function') return;
+
+    const actions = [
+      ['play', () => this.resume()],
+      ['pause', () => this.pause()],
+      ['previoustrack', () => this.prev()],
+      ['nexttrack', () => this.next()],
+      ['stop', () => this.stop()],
+    ];
+    for (const [action, handler] of actions) {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Ignore unsupported action handlers on older browsers
+      }
+    }
+  }
+
+  clearMediaSession() {
+    this.mediaSessionActive = false;
+    const ms = this.getMediaSession();
+    if (!ms) return;
+    for (const action of ['play', 'pause', 'previoustrack', 'nexttrack', 'stop']) {
+      try {
+        ms.setActionHandler?.(action, null);
+      } catch {
+        // Ignore
+      }
+    }
+    try {
+      ms.playbackState = 'none';
+    } catch {
+      // Ignore
+    }
+    try {
+      ms.metadata = null;
+    } catch {
+      // Ignore
+    }
+  }
+
+  updateMediaSession() {
+    const ms = this.getMediaSession();
+    if (!ms) return;
+
+    if (this.status === 'idle' || this.status === 'stale') {
+      this.clearMediaSession();
+      return;
+    }
+
+    const mappedState =
+      this.status === 'playing'
+        ? 'playing'
+        : this.status === 'paused' || this.status === 'loading'
+          ? 'paused'
+          : 'none';
+
+    if (this.status === 'playing' || this.status === 'paused' || this.status === 'loading') {
+      if (!this.mediaSessionActive) {
+        this.registerMediaSessionHandlers();
+      }
+    }
+
+    try {
+      ms.playbackState = mappedState;
+    } catch {
+      // Ignore
+    }
+
+    if (typeof MediaMetadata === 'function' && this.sentences.length > 0 && mappedState !== 'none') {
+      const { preset, provider } = this.getActivePresetAndProvider();
+      const pageTitle =
+        typeof document !== 'undefined' && document?.title ? String(document.title).trim() : '';
+      const title = pageTitle || preset?.name || 'VoxBridge TTS';
+      const artist = preset?.name || provider?.name || 'VoxBridge TTS';
+      const total = this.sentences.length;
+      const chunkNum = Math.min(total, this.currentIndex + 1);
+      const album = `Chunk ${chunkNum} / ${total}`;
+      try {
+        ms.metadata = new MediaMetadata({ title, artist, album });
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
   emitState() {
+    this.updateMediaSession();
     const { preset, provider } = this.getActivePresetAndProvider();
     const { mode, maxChars, prefetchCount } = this.getEffectiveChunking();
     this.onStateChange?.({
@@ -838,6 +935,7 @@ export class AudioQueue {
     this.prefetchCache.clear();
     this.currentIndex = 0;
     this.status = 'idle';
+    this.clearMediaSession();
     this.onSentenceChange?.(-1, '');
     if (emit) this.emitState();
   }
@@ -853,6 +951,7 @@ export class AudioQueue {
     this.chunkOffsets = [];
     this.currentIndex = 0;
     this.status = 'stale';
+    this.clearMediaSession();
     this.onSentenceChange?.(-1, '');
     this.emitState();
   }
