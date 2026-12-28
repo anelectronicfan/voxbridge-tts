@@ -1,0 +1,21 @@
+#!/bin/sh
+# Automatically record an immutable empirical snapshot on every git commit.
+# Cross-platform: works on macOS, Linux, and Git Bash on Windows.
+# Non-blocking: never fails a commit even if Python is unavailable.
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+SCRIPT="$REPO_ROOT/scripts/record-snapshot.py"
+if [ ! -f "$SCRIPT" ]; then
+  exit 0
+fi
+
+run_snapshot() {
+  "$@" "$SCRIPT" --from-git || true
+}
+
+if command -v python3 >/dev/null 2>&1 && ! command -v python3 | grep -qi "WindowsApps"; then
+  run_snapshot python3
+elif command -v python >/dev/null 2>&1 && ! command -v python | grep -qi "WindowsApps"; then
+  run_snapshot python
+elif command -v py >/dev/null 2>&1; then
+  run_snapshot py -3
+fi

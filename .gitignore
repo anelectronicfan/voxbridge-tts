@@ -4,8 +4,12 @@ dist/
 # Downloaded Kokoro-82M third-party runtime (~23.8 MB; fetched via `python3 scripts/fetch-kokoro-runtime.py`)
 src/vendor/
 
-# Automatically preserved architecture snapshots (created by .git/hooks/post-commit)
+# Automatically preserved architecture snapshots (created by .githooks/post-commit)
 .snapshots/
+
+# Local debug-recording media packets & Windows GPU Whisper venv
+.debug-packets/
+.venv-gpu/
 
 # OS & Python artifacts
 .DS_Store
