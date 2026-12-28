@@ -15,6 +15,13 @@ HOOKS_DIR = ROOT / ".githooks"
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     if not HOOKS_DIR.is_dir():
         print(f"ERROR: Missing hooks directory: {HOOKS_DIR}", file=sys.stderr)
         sys.exit(1)
@@ -23,6 +30,8 @@ def main():
         ["git", "-C", str(ROOT), "config", "core.hooksPath", ".githooks"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if res.returncode != 0:
         print(f"ERROR: Failed to configure git core.hooksPath: {res.stderr.strip()}", file=sys.stderr)

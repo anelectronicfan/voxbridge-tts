@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -103,6 +104,8 @@ def run_git(*args: str) -> str:
             ["git", "-C", str(ROOT), *args],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         return res.stdout.strip()
@@ -629,6 +632,13 @@ def sync_dashboard_html(all_snapshots: list[dict], latest_id: str, update_tracke
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--from-git", action="store_true", help="Read label & metadata from HEAD commit")
     parser.add_argument("--label", default="", help="Override snapshot label")

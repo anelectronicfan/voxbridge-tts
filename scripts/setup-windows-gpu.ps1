@@ -16,6 +16,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+$env:PYTHONIOENCODING = 'utf-8'
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $VenvDir = Join-Path $RepoRoot '.venv-gpu'
 $ArtefactsDir = Join-Path (Split-Path $RepoRoot -Parent) 'voxbridge user debug artefacts'
@@ -115,6 +117,15 @@ function Refresh-SessionPath {
   $machinePath = [System.Environment]::GetEnvironmentVariable('Path', 'Machine')
   $userPath = [System.Environment]::GetEnvironmentVariable('Path', 'User')
   $env:Path = "$machinePath;$userPath"
+  if ($env:LocalAppData) {
+    $winGetLinks = Join-Path $env:LocalAppData 'Microsoft\WinGet\Links'
+    if (Test-Path $winGetLinks) {
+      $normalized = $env:Path -split ';' | ForEach-Object { $_.TrimEnd('\') }
+      if ($normalized -notcontains $winGetLinks.TrimEnd('\')) {
+        $env:Path = "$winGetLinks;$env:Path"
+      }
+    }
+  }
 }
 
 Write-Step 'Checking base toolchain (Python, Node.js, Git)'
@@ -149,6 +160,7 @@ if ($NvidiaSmi) {
 
 if (-not $SkipFfmpeg) {
   Write-Step 'Checking FFmpeg & FFprobe'
+  Refresh-SessionPath
   $Ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
   $Ffprobe = Get-Command ffprobe -ErrorAction SilentlyContinue
   if (-not $Ffmpeg -or -not $Ffprobe) {
@@ -158,10 +170,18 @@ if (-not $SkipFfmpeg) {
     }
     Write-Host 'Installing Gyan.FFmpeg via winget...'
     & winget install -e --id Gyan.FFmpeg --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) {
-      throw "winget failed to install Gyan.FFmpeg (exit $LASTEXITCODE)."
+    $wingetCode = $LASTEXITCODE
+    # Tolerate "already installed / no applicable upgrade found" exit codes from winget
+    $alreadyInstalledCodes = @(0, -1978335189, -1978335135)
+    if ($alreadyInstalledCodes -notcontains $wingetCode) {
+      throw "winget failed to install Gyan.FFmpeg (exit $wingetCode)."
     }
     Refresh-SessionPath
+    $Ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    $Ffprobe = Get-Command ffprobe -ErrorAction SilentlyContinue
+    if (-not $Ffmpeg -or -not $Ffprobe) {
+      throw 'Gyan.FFmpeg appears installed, but ffmpeg/ffprobe are not yet on PATH in this terminal. Close and reopen PowerShell and re-run this script (or pass -SkipFfmpeg).'
+    }
   }
   & ffmpeg -version | Select-Object -First 1
   & ffprobe -version | Select-Object -First 1
