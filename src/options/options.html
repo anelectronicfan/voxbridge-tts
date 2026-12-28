@@ -58,18 +58,23 @@
             </div>
 
             <div class="field">
-              <label for="pf-voice">Voice / Profile ID</label>
+              <label for="pf-voice">Voice</label>
               <div class="inline-row">
-                <input id="pf-voice" type="text" list="pf-voice-datalist" placeholder="Leave blank for default / first profile" />
-                <datalist id="pf-voice-datalist"></datalist>
+                <select id="pf-voice" aria-describedby="pf-voice-hint"></select>
                 <button type="button" id="btn-fetch-voices" class="btn btn-secondary">Fetch Voices</button>
               </div>
-              <small id="pf-voice-hint" class="field-hint">Type a voice ID or click Fetch Voices to pull profiles from your provider.</small>
+              <input type="text" id="pf-voice-custom" aria-label="Manual voice or profile ID" placeholder="Enter voice or profile ID" hidden disabled />
+              <small id="pf-voice-hint" class="field-hint" role="status"></small>
             </div>
 
             <div class="field">
               <label for="pf-model">Model (optional)</label>
-              <input id="pf-model" type="text" placeholder="e.g. qwen3-tts, kokoro, gpt-4o-mini-tts" />
+              <div class="inline-row">
+                <select id="pf-model" aria-describedby="pf-model-hint"></select>
+                <button type="button" id="btn-fetch-models" class="btn btn-secondary">Fetch Models</button>
+              </div>
+              <input type="text" id="pf-model-custom" aria-label="Custom model ID" placeholder="Enter model ID" hidden disabled />
+              <small id="pf-model-hint" class="field-hint" role="status"></small>
             </div>
 
             <div class="field">

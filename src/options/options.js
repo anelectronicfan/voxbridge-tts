@@ -59,7 +59,6 @@ const pfId = document.getElementById('pf-id');
 const pfName = document.getElementById('pf-name');
 const pfProvider = document.getElementById('pf-provider');
 const pfVoice = document.getElementById('pf-voice');
-const pfVoiceDatalist = document.getElementById('pf-voice-datalist');
 const pfVoiceHint = document.getElementById('pf-voice-hint');
 const pfModel = document.getElementById('pf-model');
 const pfSpeed = document.getElementById('pf-speed');
@@ -77,9 +76,7 @@ pfSpeed.addEventListener('input', () => {
 pfProvider.addEventListener('change', () => {
   const prov = config.providers.find((p) => p.id === pfProvider.value);
   updatePresetPlaybackVisibility(prov);
-  if (prov?.defaultModel && !pfModel.value) {
-    pfModel.value = prov.defaultModel;
-  }
+  resetChoices(prov, '', '');
 });
 
 function updatePresetPlaybackVisibility(provider) {
@@ -106,7 +103,7 @@ function renderPresets() {
       <div class="item-head">
         <div>
           <div class="item-title">${escapeHtml(preset.name)}</div>
-          <div class="item-sub">${escapeHtml(provider ? provider.name : 'Missing provider')}${preset.voice ? ` · Voice: ${escapeHtml(preset.voice)}` : ''}</div>
+          <div class="item-sub">${escapeHtml(provider ? provider.name : 'Missing provider')}${preset.voice ? ` · Voice: ${escapeHtml(voiceLabel(preset))}` : ''}</div>
         </div>
       </div>
       <div class="badges">
@@ -167,8 +164,6 @@ function openPresetEditor(preset = null) {
   pfId.value = preset?.id || '';
   pfName.value = preset?.name || '';
   pfProvider.value = preset?.providerId || config.providers[0]?.id || '';
-  pfVoice.value = preset?.voice || '';
-  pfModel.value = preset?.model || '';
   pfSpeed.value = String(preset?.speed ?? 1.0);
   pfSpeedVal.textContent = Number(pfSpeed.value).toFixed(2).replace(/\.00$/, '.0');
   pfPlayback.value = preset?.playbackMode || PLAYBACK_MODES.BROWSER;
@@ -178,10 +173,8 @@ function openPresetEditor(preset = null) {
     preset?.prefetchCount !== null && preset?.prefetchCount !== undefined && preset?.prefetchCount !== ''
       ? String(preset.prefetchCount)
       : '';
-  pfVoiceDatalist.innerHTML = '';
-  pfVoiceHint.textContent = 'Type a voice ID or click Fetch Voices to pull profiles from your provider.';
-
   const prov = config.providers.find((p) => p.id === pfProvider.value);
+  resetChoices(prov, preset?.voice || '', preset?.model || '');
   updatePresetPlaybackVisibility(prov);
 
   presetEditor.classList.remove('hidden');
@@ -193,37 +186,154 @@ document.getElementById('btn-close-preset-editor').addEventListener('click', () 
   presetEditor.classList.add('hidden');
 });
 
-document.getElementById('btn-fetch-voices').addEventListener('click', async () => {
-  const prov = config.providers.find((p) => p.id === pfProvider.value);
-  if (!prov) return;
+// Keep discovery results in the options page only. Presets still store plain IDs.
+const voiceLists = new Map();
+const modelHint = document.getElementById('pf-model-hint');
+const fetchModels = document.getElementById('btn-fetch-models');
+let voiceRequest = 0;
+let modelRequest = 0;
 
-  pfVoiceHint.textContent = `Fetching voices from ${prov.name}…`;
-  pfVoiceDatalist.innerHTML = '';
+function providerKey(p) {
+  return JSON.stringify([p.id, p.type, p.baseUrl, p.useOpenAICompat]);
+}
 
-  let voices = [];
-  if (prov.type === PROVIDER_TYPES.WEB_SPEECH) {
-    voices = (window.speechSynthesis?.getVoices() || []).map((v) => ({
-      id: v.name,
-      name: `${v.name} (${v.lang})`,
-    }));
-  } else {
-    if (prov.baseUrl) await requestHostPermission(prov.baseUrl);
-    const res = await sendRuntimeMessage({ type: MSG.LIST_VOICES, provider: prov });
-    voices = res?.voices || [];
+function voiceLabel(preset) {
+  const p = config.providers.find(item => item.id === preset.providerId);
+  const match = p && voiceLists.get(providerKey(p))?.find(v => v.id === preset.voice);
+  return match?.name || (/^[a-f0-9-]{36}$/i.test(preset.voice) ? 'Saved profile (edit to resolve)' : preset.voice);
+}
+
+function customField(select) {
+  return document.getElementById(select.id + '-custom');
+}
+
+function choiceValue(select) {
+  const field = customField(select);
+  return field.disabled ? select.value : field.value.trim();
+}
+
+function syncCustom(select) {
+  const field = customField(select);
+  const manual = select.selectedOptions[0]?.dataset.manual === 'true';
+  field.hidden = field.disabled = !manual;
+  field.required = manual;
+  field.pattern = '.*\\S.*';
+}
+
+for (const select of [pfVoice, pfModel]) {
+  select.addEventListener('change', () => {
+    syncCustom(select);
+    if (!customField(select).disabled) customField(select).focus();
+  });
+}
+
+function fillChoices(select, entries, current, defaultLabel, reset = false) {
+  const field = customField(select);
+  const manual = !reset && !field.disabled;
+  if (reset) field.value = '';
+  const options = new Map([['', defaultLabel]]);
+  for (const { id, name } of entries) {
+    if (id) options.set(id, name || id);
   }
+  if (current && !manual && !options.has(current)) options.set(current, 'Unlisted ID · ' + current);
+  select.replaceChildren();
+  for (const [value, label] of options) select.add(new Option(label, value));
+  const other = new Option(select === pfVoice ? 'Enter voice ID manually…' : 'Add custom model…', '');
+  other.dataset.manual = 'true';
+  select.add(other);
+  if (manual) other.selected = true;
+  else select.value = current;
+  syncCustom(select);
+}
 
-  for (const v of voices) {
-    const opt = document.createElement('option');
-    opt.value = v.id;
-    opt.label = v.name;
-    pfVoiceDatalist.appendChild(opt);
-  }
-
-  if (voices.length > 0) {
-    pfVoiceHint.textContent = `Loaded ${voices.length} voice(s). Click inside the Voice box to pick one.`;
-    if (!pfVoice.value) pfVoice.value = voices[0].id;
+function fillModels(p, current, discovered = [], reset = false) {
+  const ids = new Set(discovered);
+  if (p.type === PROVIDER_TYPES.VOICEBOX && p.useOpenAICompat) {
+    for (const id of ['tts-1', 'tts-1-hd', 'qwen', 'qwen_custom_voice', 'qwen_voice_design', 'kokoro']) ids.add(id);
   } else {
-    pfVoiceHint.textContent = 'No voices returned (server may be offline or does not expose a voices endpoint). You can still type a voice ID manually.';
+    ids.add(p.defaultModel || p.modelId);
+    if (p.type === PROVIDER_TYPES.OPENAI_COMPAT && /^https:\/\/api\.openai\.com\/v1\/?$/.test(p.baseUrl)) {
+      for (const id of ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd']) ids.add(id);
+    }
+  }
+  for (const preset of config.presets) {
+    if (preset.providerId === p.id && preset.model) ids.add(preset.model);
+  }
+  const label = p.defaultModel || p.modelId;
+  fillChoices(pfModel, Array.from(ids, id => ({ id })), current,
+    label ? 'Provider default (' + label + ')' : 'Provider default', reset);
+}
+
+function resetChoices(p, voice, model) {
+  voiceRequest++;
+  modelRequest++;
+  if (!p) return;
+  const cached = voiceLists.get(providerKey(p)) || [];
+  fillChoices(pfVoice, cached, voice, 'Provider default', true);
+  fillModels(p, model, [], true);
+  fetchModels.hidden = !p.baseUrl || ![PROVIDER_TYPES.OPENAI_COMPAT, PROVIDER_TYPES.VOICEBOX].includes(p.type);
+  modelHint.textContent = 'Custom IDs are available again while saved in a preset for this provider.';
+  pfVoiceHint.textContent = 'Fetch Voices to refresh the Voice dropdown.';
+  if ([PROVIDER_TYPES.WEB_SPEECH, PROVIDER_TYPES.KOKORO_BROWSER].includes(p.type) ||
+      (p.type === PROVIDER_TYPES.VOICEBOX && /^http:\/\/(127\.0\.0\.1|localhost):17493\/?$/.test(p.baseUrl))) {
+    loadVoices(p, false);
+  }
+}
+
+async function loadVoices(prov, interactive) {
+  const request = ++voiceRequest;
+  pfVoiceHint.textContent = 'Fetching voices…';
+  try {
+    let voices;
+    if (prov.type === PROVIDER_TYPES.WEB_SPEECH) {
+      voices = (window.speechSynthesis?.getVoices() || []).map(v => ({ id: v.name, name: v.name + ' (' + v.lang + ')' }));
+    } else {
+      if (interactive && prov.baseUrl && !(await requestHostPermission(prov.baseUrl))) throw new Error();
+      if (request !== voiceRequest) return;
+      const res = await sendRuntimeMessage({ type: MSG.LIST_VOICES, provider: prov });
+      voices = res?.voices || [];
+    }
+    if (request !== voiceRequest) return;
+    if (!voices.length) throw new Error();
+    voiceLists.set(providerKey(prov), voices);
+    const current = choiceValue(pfVoice);
+    fillChoices(pfVoice, voices, current, 'Provider default');
+    pfVoiceHint.textContent = current && !voices.some(v => v.id === current)
+      ? 'Current ID was not found. It is still selected.'
+      : voices.length + ' available. Open Voice to switch.';
+    renderPresets();
+  } catch {
+    if (request === voiceRequest) pfVoiceHint.textContent = 'No voices returned. Check the provider or enter a voice ID manually.';
+  }
+}
+
+document.getElementById('btn-fetch-voices').addEventListener('click', () => {
+  const p = config.providers.find(p => p.id === pfProvider.value);
+  if (p) loadVoices(p, true);
+});
+
+fetchModels.addEventListener('click', async () => {
+  const p = config.providers.find(p => p.id === pfProvider.value);
+  if (!p?.baseUrl) return;
+  const request = ++modelRequest;
+  modelHint.textContent = 'Fetching models…';
+  try {
+    const base = p.baseUrl.replace(/\/+$/, '');
+    const url = new URL(base + (base.endsWith('/v1') ? '/models' : '/v1/models'));
+    if (!['https:', 'http:'].includes(url.protocol)) throw new Error();
+    if (!(await requestHostPermission(base))) throw new Error();
+    if (request !== modelRequest) return;
+    const headers = p.apiKey?.trim() ? { Authorization: 'Bearer ' + p.apiKey.trim() } : {};
+    const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error();
+    const ids = (await res.json()).data.map(m => m.id).filter(id =>
+      typeof id === 'string' && (url.hostname === 'api.openai.com' ? /tts/i.test(id) : !/whisper|transcrib/i.test(id)));
+    if (!ids.length) throw new Error();
+    if (request !== modelRequest) return;
+    fillModels(p, choiceValue(pfModel), ids);
+    modelHint.textContent = 'Provider models and saved IDs loaded. Some models may not support speech.';
+  } catch {
+    if (request === modelRequest) modelHint.textContent = 'Models unavailable. Choose a saved model or add a custom ID.';
   }
 });
 
@@ -234,14 +344,14 @@ presetForm.addEventListener('submit', async (e) => {
     id,
     name: pfName.value.trim() || 'Untitled Preset',
     providerId: pfProvider.value,
-    voice: pfVoice.value.trim(),
-    model: pfModel.value.trim(),
+    voice: choiceValue(pfVoice),
+    model: choiceValue(pfModel),
     speed: Number(pfSpeed.value) || 1.0,
     playbackMode: pfPlayback.value || PLAYBACK_MODES.BROWSER,
     chunkingMode: pfChunkMode.value || CHUNKING_MODES.INHERIT,
     chunkMaxChars: pfChunkChars.value ? Number(pfChunkChars.value) : null,
     prefetchCount: pfPrefetch.value !== '' ? Number(pfPrefetch.value) : null,
-    extraParams: {},
+    extraParams: config.presets.find((p) => p.id === id)?.extraParams || {},
   };
 
   const idx = config.presets.findIndex((p) => p.id === id);

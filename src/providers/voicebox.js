@@ -184,11 +184,25 @@ export async function synthesizeVoicebox(provider, preset, text, signal) {
     throw new Error('Voicebox /generate did not return an audio file or generation ID.');
   }
 
-  const audioRes = await fetch(audioUrl, {
-    method: 'GET',
-    headers: buildHeaders(provider),
-    signal,
-  });
+  // Queued generations can return 404 until the WAV has been written.
+  const pending = generationId && ['queued', 'pending', 'generating', 'processing'].includes(data.status);
+  const getAudio = () => fetch(audioUrl, { method: 'GET', headers: buildHeaders(provider), signal });
+  let audioRes = await getAudio();
+  for (let attempt = 0; pending && audioRes.status === 404 && attempt < 42; attempt++) {
+    await new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason || new Error('Cancelled'));
+      const timer = setTimeout(() => {
+        signal?.removeEventListener?.('abort', cancel);
+        resolve();
+      }, Math.min(250 * (attempt + 1), 1000));
+      function cancel() {
+        clearTimeout(timer);
+        reject(signal.reason || new Error('Cancelled'));
+      }
+      signal?.addEventListener?.('abort', cancel, { once: true });
+    });
+    audioRes = await getAudio();
+  }
   if (!audioRes.ok) {
     throw new Error(`Voicebox audio fetch failed (${audioRes.status})`);
   }

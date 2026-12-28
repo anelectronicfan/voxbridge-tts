@@ -2310,6 +2310,68 @@ async function testProvidersSuite() {
   const handoff = await vb.handoffVoiceboxSpeak(vbProv, { voice: 'p1' }, 'Read on desktop');
   assert(handoff.ok, 'Voicebox /speak desktop hand-off succeeds');
 
+  const savedFetch = globalThis.fetch;
+  const savedTimer = globalThis.setTimeout;
+  try {
+    let posts = 0, gets = 0, status = 404;
+    globalThis.setTimeout = fn => Promise.resolve().then(fn);
+    globalThis.fetch = async url => {
+      if (url.endsWith('/generate')) {
+        posts++;
+        return makeResp(200, { id: 'queued', status: 'generating' });
+      }
+      return ++gets === 1 ? makeResp(status, '') : makeResp(200, 'READY', 'audio/wav');
+    };
+    const synth = signal => vb.synthesizeVoicebox(vbProv, { voice: 'p1' }, 'Hello', signal);
+    assertEq(atob((await synth()).audioBase64), 'READY', 'Queued Voicebox audio retries temporary 404');
+    assert(posts === 1 && gets === 2, 'Audio polling never repeats generation');
+    gets = 0;
+    status = 401;
+    assert(await synth().then(() => false, e => e.message.includes('401')) && gets === 1, 'No retry on authorization error');
+    gets = 0;
+    status = 404;
+    assert(await synth({ aborted: true }).then(() => false, () => true) && gets === 1, 'Cancellation stops queued audio retrieval');
+  } finally {
+    globalThis.fetch = savedFetch;
+    globalThis.setTimeout = savedTimer;
+  }
+
+  {
+    const src = read(ROOT + '/src/options/options.js');
+    const fields = {};
+    const doc = { getElementById: id => fields[id] || (fields[id] = { disabled: true }) };
+    function Option(text, value) { Object.assign(this, { text, value, dataset: {} }); }
+    const select = id => ({
+      id, addEventListener() {}, replaceChildren() { this.options = []; },
+      add(option) { this.options.push(option); },
+      get selectedOptions() { return this.options.filter(o => o.selected); },
+      set value(v) { this.options.forEach(o => o.selected = false); this.options.find(o => o.value === v).selected = true; },
+      get value() { return this.selectedOptions[0].value; }
+    });
+    const voice = select('pf-voice'), model = select('pf-model');
+    const ui = new Function('document', 'Option', 'pfVoice', 'pfModel', 'config', 'PROVIDER_TYPES',
+      src.slice(src.indexOf('// Keep discovery'), src.indexOf('function resetChoices')) +
+      '\nreturn {fillChoices, fillModels, choiceValue, syncCustom};'
+    )(doc, Option, voice, model, { presets: [{providerId:'local', model:'mine'}] }, {VOICEBOX:'voicebox', OPENAI_COMPAT:'openai_compat'});
+    ui.fillModels({id:'cloud', type:'openai_compat', baseUrl:'https://api.openai.com/v1'}, '', [], true);
+    assert(model.options.some(o => o.value === 'tts-1'), 'US-20 OpenAI offers tts-1 without fetching models');
+    ui.fillModels({id:'local', type:'voicebox', useOpenAICompat:true}, '', [], true);
+    assert(model.options.some(o => o.value === 'tts-1') && model.options.some(o => o.value === 'mine'), 'US-20 compatible and saved model IDs');
+    assertEq(ui.choiceValue(model), '', 'US-20 provider default preserved');
+    model.options.forEach(o => o.selected = !!o.dataset.manual);
+    ui.syncCustom(model);
+    fields['pf-model-custom'].value = ' custom-id ';
+    assertEq(ui.choiceValue(model), 'custom-id', 'US-20 manual model entry');
+    ui.fillModels({ id:'other' }, 'legacy', [], true);
+    assert(model.value === 'legacy' && !model.options.some(o => o.value === 'mine'), 'US-20 preserve unknown ID and isolate providers');
+    const names = [{id:'a', name:'First'}, {id:'b', name:'Second'}];
+    ui.fillChoices(voice, names, 'b', 'Provider default', true);
+    assert(voice.selectedOptions[0].text === 'Second' && ui.choiceValue(voice) === 'b', 'US-21 show name and save ID');
+    voice.value = 'a';
+    ui.fillChoices(voice, names.slice(1), ui.choiceValue(voice), 'Provider default');
+    assert(voice.value === 'a' && voice.selectedOptions[0].text.includes('Unlisted'), 'US-21 refresh preserves missing selection');
+  }
+
   const oa = new Function(
     stripEsm('src/shared/browser-api.js') + '\n' +
     stripEsm('src/shared/constants.js') + '\n' +
