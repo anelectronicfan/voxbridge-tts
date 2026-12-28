@@ -71,7 +71,7 @@ export class AudioQueue {
 
   notifyKokoroCancel(token) {
     const { provider } = this.getActivePresetAndProvider();
-    if (provider?.type !== PROVIDER_TYPES.KOKORO_BROWSER) return;
+    if (!provider || provider.type === PROVIDER_TYPES.WEB_SPEECH) return;
     sendRuntimeMessage({
       type: MSG.KOKORO_CANCEL,
       payload: { clientId: this.clientId, token },
@@ -346,10 +346,23 @@ export class AudioQueue {
     }
   }
 
+  evictPendingPrefetches() {
+    for (const [key, entry] of this.prefetchCache.entries()) {
+      if (!entry.ready || entry.cancelled) {
+        this.prefetchCache.delete(key);
+      }
+    }
+  }
+
   requestSynthesis(index, sid) {
     const existing = this.prefetchCache.get(index);
-    if (existing && !existing.cancelled && (existing.sid === sid || existing.ready)) {
-      return existing.promise;
+    if (existing && !existing.cancelled) {
+      if (existing.ready && existing.result) {
+        return Promise.resolve(existing.result);
+      }
+      if (existing.sid === sid) {
+        return existing.promise;
+      }
     }
 
     const rawText = this.sentences[index];
@@ -373,7 +386,7 @@ export class AudioQueue {
         },
       });
 
-    const entry = { sid, ready: false, cancelled: false, promise: null };
+    const entry = { sid, ready: false, cancelled: false, result: null, promise: null };
 
     const promise = sendOnce()
       .catch(async (err) => {
@@ -397,11 +410,12 @@ export class AudioQueue {
           }
           throw new Error(res?.error || 'TTS synthesis failed');
         }
-        entry.ready = true;
         const normalizedRes = {
           ...res,
           generatedSpeed: Number(res.generatedSpeed) || expectedGenSpeed,
         };
+        entry.result = normalizedRes;
+        entry.ready = true;
         if (sid !== this.sessionId) {
           return { cancelled: true };
         }
@@ -686,6 +700,7 @@ export class AudioQueue {
       // Immediately cancel pending synthesis start so resolving audio never leaks playback
       this.sessionId += 1;
       this.notifyKokoroCancel(this.sessionId);
+      this.evictPendingPrefetches();
       this.cleanupCurrentAudio();
     } else if (this.audioEl) {
       this.audioEl.pause();
@@ -754,6 +769,7 @@ export class AudioQueue {
     this.sessionId += 1;
     const sid = this.sessionId;
     this.notifyKokoroCancel(sid);
+    this.evictPendingPrefetches();
     this.cleanupCurrentAudio();
     this.currentIndex = index;
     const sentence = this.sentences[index];

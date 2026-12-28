@@ -1,6 +1,11 @@
 import { ext, sendTabMessage, queryTabs } from '../shared/browser-api.js';
 import { MSG, PLAYBACK_MODES, STORAGE_KEY } from '../shared/constants.js';
-import { loadConfig, saveConfig, resolvePresetAndProvider } from '../shared/storage.js';
+import {
+  loadConfig,
+  saveConfig,
+  resolvePresetAndProvider,
+  redactConfigForContentScript,
+} from '../shared/storage.js';
 import {
   testProviderConnection,
   listProviderVoices,
@@ -295,14 +300,42 @@ if (ext?.contextMenus?.onClicked) {
   });
 }
 
+function isTrustedExtensionSender(sender) {
+  const ownId = ext?.runtime?.id;
+  if (ownId && sender?.id && sender.id !== ownId) {
+    return false;
+  }
+  return true;
+}
+
+function isExtensionPageSender(sender) {
+  if (!isTrustedExtensionSender(sender)) return false;
+  // Content scripts always carry sender.tab; popup/offscreen have no sender.tab.
+  // Options opened in a full tab has sender.tab, so verify sender.url starts with our extension base URL.
+  const baseUrl =
+    typeof ext?.runtime?.getURL === 'function' ? ext.runtime.getURL('') : '';
+  const senderUrl = String(sender?.url || sender?.origin || '');
+  if (baseUrl && senderUrl) {
+    return senderUrl.startsWith(baseUrl);
+  }
+  return !sender?.tab;
+}
+
 // Runtime message broker (proxies localhost / cloud fetches so content scripts never hit CORS or Mixed Content)
 ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) return false;
+  if (!isTrustedExtensionSender(sender)) return false;
   // Ignore messages explicitly targeted to the offscreen document
   if (message.target === 'offscreen') return false;
 
   if (message.type === MSG.KOKORO_PROGRESS) {
-    // Forward model download progress from offscreen document to active tab
+    if (!isExtensionPageSender(sender)) return false;
+    const targetTabId = message.targetTabId ?? message.payload?.tabId;
+    if (typeof targetTabId === 'number') {
+      sendTabMessage(targetTabId, message).catch(() => {});
+      return false;
+    }
+    // Fallback when no tabId was attached
     queryTabs({ active: true, currentWindow: true })
       .then((tabs) => {
         for (const t of tabs) {
@@ -322,13 +355,23 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === MSG.GET_CONFIG) {
+    const fromExtensionPage = isExtensionPageSender(sender);
     loadConfig()
-      .then((config) => sendResponse({ ok: true, config }))
+      .then((config) =>
+        sendResponse({
+          ok: true,
+          config: fromExtensionPage ? config : redactConfigForContentScript(config),
+        })
+      )
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
   }
 
   if (message.type === MSG.SAVE_CONFIG) {
+    if (!isExtensionPageSender(sender)) {
+      sendResponse({ ok: false, error: 'Unauthorized sender for SAVE_CONFIG.' });
+      return false;
+    }
     saveConfig(message.config)
       .then(async (config) => {
         await rebuildContextMenus();
@@ -339,6 +382,10 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === MSG.TEST_PROVIDER) {
+    if (!isExtensionPageSender(sender)) {
+      sendResponse({ ok: false, message: 'Unauthorized sender for TEST_PROVIDER.' });
+      return false;
+    }
     testProviderConnection(message.provider)
       .then((result) => sendResponse(result))
       .catch((err) => sendResponse({ ok: false, message: err.message }));
@@ -346,6 +393,10 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === MSG.LIST_VOICES) {
+    if (!isExtensionPageSender(sender)) {
+      sendResponse({ ok: false, voices: [], error: 'Unauthorized sender for LIST_VOICES.' });
+      return false;
+    }
     listProviderVoices(message.provider)
       .then((voices) => sendResponse({ ok: true, voices }))
       .catch((err) => sendResponse({ ok: false, voices: [], error: err.message }));
@@ -361,6 +412,10 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   if (message.type === MSG.SYNTHESIZE) {
     (async () => {
       try {
+        const text = typeof message.payload?.text === 'string' ? message.payload.text : '';
+        if (!text.trim()) {
+          throw new Error('No text provided for synthesis.');
+        }
         const config = await loadConfig();
         const { preset, provider } = resolvePresetAndProvider(config, message.payload?.presetId);
         if (!preset || !provider) {
@@ -379,10 +434,11 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
           }
         };
 
-        const result = await synthesizeWithProvider(provider, effectivePreset, message.payload.text, {
+        const result = await synthesizeWithProvider(provider, effectivePreset, text, {
           onProgress,
           clientId: message.payload?.clientId,
           token: message.payload?.token,
+          tabId,
         });
 
         if (result?.cancelled) {
@@ -410,12 +466,13 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   if (message.type === MSG.VOICEBOX_HANDOFF) {
     (async () => {
       try {
+        const text = typeof message.payload?.text === 'string' ? message.payload.text : '';
         const config = await loadConfig();
         const { preset, provider } = resolvePresetAndProvider(config, message.payload?.presetId);
         if (!preset || !provider) {
           throw new Error('No preset or provider configured.');
         }
-        const result = await triggerVoiceboxHandoff(provider, preset, message.payload.text);
+        const result = await triggerVoiceboxHandoff(provider, preset, text);
         sendResponse(result);
       } catch (err) {
         sendResponse({ ok: false, error: err?.message || String(err) });
@@ -425,6 +482,10 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === MSG.START_READING && message.targetTabId) {
+    if (!isExtensionPageSender(sender)) {
+      sendResponse({ ok: false, error: 'Unauthorized sender for START_READING.' });
+      return false;
+    }
     dispatchReadToTab(message.targetTabId, {
       mode: message.payload?.mode || 'page',
       presetId: message.payload?.presetId,
@@ -436,6 +497,10 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === MSG.STOP_READING && message.targetTabId) {
+    if (!isExtensionPageSender(sender)) {
+      sendResponse({ ok: false, error: 'Unauthorized sender for STOP_READING.' });
+      return false;
+    }
     sendToTabWithInjection(message.targetTabId, { type: MSG.STOP_READING })
       .then(() => sendResponse({ ok: true }))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
