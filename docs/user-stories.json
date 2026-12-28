@@ -16,10 +16,10 @@
       "title": "Reliable AI playback without unnecessary fallback, overlap crashes, or rapid-skip stalls",
       "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back unnecessarily, crashing on prefetch overlap, or stalling for 30-48s when I skip rapidly with Next/Prev.",
       "source": "Provided (DR-001–DR-009)",
-      "status": "verify",
-      "statusLabel": "Fix Built · Needs Live Test",
+      "status": "in_progress",
+      "statusLabel": "Open - Kokoro distortion at 1x",
       "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "src/background/index.js", "src/providers/index.js", "scripts/test.py"],
-      "acceptance": "Includes 150ms skip debounce, Kokoro + HTTP AbortController cancellation & timeouts, stale-prefetch eviction on jump/pause, WebGPU-to-WASM fallback model cache persistence, targeted tab progress routing, and Chrome/Firefox keep-alive + ONNX serialization. Ready for live rapid-skip (DR-009) and Chrome (DR-004) re-test."
+      "acceptance": "Includes 150ms skip debounce, Kokoro + HTTP AbortController cancellation & timeouts, stale-prefetch eviction on jump/pause, WebGPU-to-WASM fallback model cache persistence, targeted tab progress routing, and Chrome/Firefox keep-alive + ONNX serialization. Ready for live rapid-skip (DR-009) and Chrome (DR-004) re-test. Replay DR-014 cards 56 and 80 with fresh synthesis. Check intelligibility across later cards and replay a previously cached card separately. Persistent failure remains unconfirmed."
     },
     {
       "id": "US-03",
@@ -36,20 +36,20 @@
       "title": "Flexible local, in-browser, cloud, and built-in voice engines",
       "story": "As a user, I want to switch between local servers (Voicebox, Kokoro-FastAPI), offline in-browser Kokoro-82M, cloud APIs (OpenAI, ElevenLabs), or instant Browser Voice using saved presets.",
       "source": "Inferred from codebase",
-      "status": "done",
-      "statusLabel": "Done",
+      "status": "verify",
+      "statusLabel": "Verify local Voicebox after origin rejection",
       "relatedFiles": ["src/providers/index.js", "src/options/options.js", "src/shared/storage.js", "src/background/index.js"],
-      "acceptance": "All 6 provider adapters, preset profiles, and local/cloud proxy routing work via Background Script with extension-page sender validation, content-script API-key redaction, and HTTP synthesis AbortController timeouts."
+      "acceptance": "All 6 provider adapters, preset profiles, and local/cloud proxy routing work via Background Script with extension-page sender validation, content-script API-key redaction, and HTTP synthesis AbortController timeouts. DR-014 shows Voicebox HTTP 403 and audible Browser Voice fallback. Verify a permitted Firefox origin produces the selected local voice and a rejected origin gives a clear notice and usable fallback."
     },
     {
       "id": "US-05",
       "title": "Floating mini-player with flow controls, crisp 2x speed, and non-destructive highlighting",
       "story": "As a listener, I want to pause, skip, change speed (up to 2x without clipping starting syllables) or chunking flow, see a clickable transcript, and watch spoken sentences highlight without breaking the host page.",
       "source": "Inferred from codebase + DR-007 feedback",
-      "status": "verify",
-      "statusLabel": "Fix Built · Needs Live Test",
+      "status": "in_progress",
+      "statusLabel": "Open - Player copy and transcript access",
       "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/content/highlighter.js", "src/shared/text-processing.js"],
-      "acceptance": "Commit 67c65fe clamps Kokoro internal speed + adds leading silence padding and applies remaining speed via pitch-preserved playbackRate. Ready for live 2x listening check."
+      "acceptance": "Commit 67c65fe clamps Kokoro internal speed + adds leading silence padding and applies remaining speed via pitch-preserved playbackRate. Ready for live 2x listening check. DR-014: Copy the full provider error without triggering player actions. Keep the first transcript row and controls reachable in a short viewport while playback advances. Resizing is one possible solution."
     },
     {
       "id": "US-06",
