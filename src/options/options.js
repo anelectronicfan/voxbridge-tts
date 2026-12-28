@@ -7,6 +7,9 @@ import {
   CHUNKING_MODES,
   CHUNKING_MODE_LABELS,
   CHUNKING_DEFAULT_CHARS,
+  READING_PROFILES,
+  READING_PROFILE_DEFAULTS,
+  resolveReadingFilters,
   createDefaultConfig,
 } from '../shared/constants.js';
 
@@ -447,6 +450,73 @@ const gsTheme = document.getElementById('gs-theme');
 const gsFallback = document.getElementById('gs-fallback');
 const gsHighlight = document.getElementById('gs-highlight');
 
+// US-13 Reading Verbosity Presets & Advanced Filters
+const rpCardsWrap = document.getElementById('rp-cards');
+const rpCustomBadge = document.getElementById('rp-custom-badge');
+const rfStripEmojis = document.getElementById('rf-strip-emojis');
+const rfStripHashtags = document.getElementById('rf-strip-hashtags');
+const rfStripSocialMetrics = document.getElementById('rf-strip-social-metrics');
+const rfStripFigures = document.getElementById('rf-strip-figures');
+const rfShortenUrls = document.getElementById('rf-shorten-urls');
+const rfIncludeUi = document.getElementById('rf-include-ui');
+
+let selectedReadingProfile = READING_PROFILES.CLEAN;
+
+function collectReadingFiltersFromForm() {
+  return {
+    stripEmojis: Boolean(rfStripEmojis?.checked),
+    stripHashtags: Boolean(rfStripHashtags?.checked),
+    stripSocialMetrics: Boolean(rfStripSocialMetrics?.checked),
+    stripFiguresAndCaptions: Boolean(rfStripFigures?.checked),
+    shortenUrls: Boolean(rfShortenUrls?.checked),
+    includeUiControls: Boolean(rfIncludeUi?.checked),
+  };
+}
+
+function applyReadingFiltersToForm(profile, filters) {
+  selectedReadingProfile = READING_PROFILE_DEFAULTS[profile] ? profile : READING_PROFILES.CLEAN;
+  if (rfStripEmojis) rfStripEmojis.checked = Boolean(filters.stripEmojis);
+  if (rfStripHashtags) rfStripHashtags.checked = Boolean(filters.stripHashtags);
+  if (rfStripSocialMetrics) rfStripSocialMetrics.checked = Boolean(filters.stripSocialMetrics);
+  if (rfStripFigures) rfStripFigures.checked = Boolean(filters.stripFiguresAndCaptions);
+  if (rfShortenUrls) rfShortenUrls.checked = Boolean(filters.shortenUrls);
+  if (rfIncludeUi) rfIncludeUi.checked = Boolean(filters.includeUiControls);
+  syncProfileCardsUI();
+}
+
+function syncProfileCardsUI() {
+  const current = collectReadingFiltersFromForm();
+  const base = READING_PROFILE_DEFAULTS[selectedReadingProfile] || READING_PROFILE_DEFAULTS[READING_PROFILES.CLEAN];
+  const isCustom = Object.keys(base).some((k) => Boolean(current[k]) !== Boolean(base[k]));
+  rpCustomBadge?.classList.toggle('hidden', !isCustom);
+
+  rpCardsWrap?.querySelectorAll('.profile-card').forEach((card) => {
+    const active = card.dataset.profile === selectedReadingProfile;
+    card.classList.toggle('active', active);
+    card.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+}
+
+rpCardsWrap?.addEventListener('click', (e) => {
+  const card = e.target.closest('.profile-card[data-profile]');
+  if (!card) return;
+  const profile = card.dataset.profile;
+  const defaults = READING_PROFILE_DEFAULTS[profile];
+  if (!defaults) return;
+  applyReadingFiltersToForm(profile, defaults);
+});
+
+[
+  rfStripEmojis,
+  rfStripHashtags,
+  rfStripSocialMetrics,
+  rfStripFigures,
+  rfShortenUrls,
+  rfIncludeUi,
+].forEach((input) => {
+  input?.addEventListener('change', () => syncProfileCardsUI());
+});
+
 gsChunkMode.addEventListener('change', () => {
   const recommended = CHUNKING_DEFAULT_CHARS[gsChunkMode.value];
   if (recommended) gsChunkChars.value = String(recommended);
@@ -461,6 +531,9 @@ function renderGeneral() {
   gsTheme.value = s.theme || 'auto';
   gsFallback.checked = s.autoFallbackToWebSpeech !== false;
   gsHighlight.checked = s.highlightSpoken !== false;
+
+  const resolved = resolveReadingFilters(s);
+  applyReadingFiltersToForm(resolved.profile, resolved);
 }
 
 generalForm.addEventListener('submit', async (e) => {
@@ -474,6 +547,8 @@ generalForm.addEventListener('submit', async (e) => {
     theme: gsTheme.value,
     autoFallbackToWebSpeech: gsFallback.checked,
     highlightSpoken: gsHighlight.checked,
+    readingProfile: selectedReadingProfile,
+    readingFilters: collectReadingFiltersFromForm(),
   };
   await persist('General settings saved');
 });

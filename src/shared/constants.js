@@ -45,6 +45,63 @@ export const CHUNKING_DEFAULT_CHARS = {
   [CHUNKING_MODES.FULL]: 8000,
 };
 
+export const READING_PROFILES = {
+  CLEAN: 'clean',
+  SOCIAL: 'social',
+  ACCESSIBILITY: 'accessibility',
+};
+
+export const READING_PROFILE_DEFAULTS = {
+  [READING_PROFILES.CLEAN]: {
+    stripEmojis: true,
+    stripHashtags: true,
+    stripSocialMetrics: true,
+    stripFiguresAndCaptions: true,
+    shortenUrls: true,
+    includeUiControls: false,
+  },
+  [READING_PROFILES.SOCIAL]: {
+    stripEmojis: true,
+    stripHashtags: false,
+    stripSocialMetrics: false,
+    stripFiguresAndCaptions: true,
+    shortenUrls: true,
+    includeUiControls: false,
+  },
+  [READING_PROFILES.ACCESSIBILITY]: {
+    stripEmojis: false,
+    stripHashtags: false,
+    stripSocialMetrics: false,
+    stripFiguresAndCaptions: false,
+    shortenUrls: false,
+    includeUiControls: true,
+  },
+};
+
+export function resolveReadingFilters(settingsOrOptions = null) {
+  const src = settingsOrOptions && typeof settingsOrOptions === 'object' ? settingsOrOptions : {};
+  const rawProfile = src.readingProfile || src.profile || READING_PROFILES.CLEAN;
+  const profile = READING_PROFILE_DEFAULTS[rawProfile] ? rawProfile : READING_PROFILES.CLEAN;
+  const base = READING_PROFILE_DEFAULTS[profile];
+  const nested = src.readingFilters && typeof src.readingFilters === 'object' ? src.readingFilters : {};
+
+  const pick = (key) => {
+    if (typeof src[key] === 'boolean') return src[key];
+    if (typeof nested[key] === 'boolean') return nested[key];
+    return base[key];
+  };
+
+  return {
+    profile,
+    stripEmojis: pick('stripEmojis'),
+    stripHashtags: pick('stripHashtags'),
+    stripSocialMetrics: pick('stripSocialMetrics'),
+    stripFiguresAndCaptions: pick('stripFiguresAndCaptions'),
+    shortenUrls: pick('shortenUrls'),
+    includeUiControls: pick('includeUiControls'),
+  };
+}
+
 export const MSG = {
   START_READING: 'VOXBRIDGE_START_READING',
   STOP_READING: 'VOXBRIDGE_STOP_READING',
@@ -118,6 +175,8 @@ export function createDefaultConfig() {
       autoFallbackToWebSpeech: true,
       theme: 'auto', // 'auto' | 'dark' | 'light'
       playerCorner: 'bottom-right', // 'bottom-right' | 'bottom-left' | 'top-right'
+      readingProfile: READING_PROFILES.CLEAN,
+      readingFilters: { ...READING_PROFILE_DEFAULTS[READING_PROFILES.CLEAN] },
     },
     providers: [
       {

@@ -61,7 +61,7 @@ FILE_META = {
     "scripts/build.py": (None, "Zero-dependency Python bundler that compiles src/ into dist/chrome/, dist/firefox/, .zip, and .xpi packages."),
     "scripts/fetch-kokoro-runtime.py": ("offscreen", "One-time downloader that fetches kokoro.mjs and ONNX Runtime WASM binaries into src/vendor/kokoro/ for MV3 compliance."),
     "scripts/record-snapshot.py": (None, "Git post-commit snapshot recorder that archives empirical codebase state and diffs automatically on every commit."),
-    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family automated regression runner (173 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
+    "scripts/test.py": (None, "Zero-dependency 7-suite + 16-site-family + DR-010 automated regression runner (218 JS assertions + manifest/WASM/syntax checks) powered by Python + macOS JavaScriptCore."),
     "README.md": (None, "Install, build, and local server connection instructions."),
     ".gitignore": (None, "Keeps generated dist/ builds, large downloaded Kokoro binaries, and local .snapshots/ out of Git history."),
     "docs/user-stories.json": (None, "Structured list of user stories (provided & inferred), statuses, related files, and acceptance criteria tracked across chats."),
@@ -312,6 +312,14 @@ def build_issues(git_info: dict) -> list:
             "category": "verify",
             "badge": "Fix Built · Needs Live Test",
             "badgeClass": "status-verify",
+            "title": "YouTube Shorts SPA guard, HUD Stop, Read This Section & Verbosity Presets (US-11/12/13)",
+            "file": "src/content/content.js · readability.js · player-ui.js · options/",
+            "detail": "Built in 8491b55 (+ NodeList audit fix): SpaRouteWatcher + Refresh banner, HUD Stop button, 'Read This Section' + hover-highlight Section Switcher, and 3 Verbosity Presets + 6 granular toggles (strip emojis/hashtags/Shorts chrome).",
+        },
+        {
+            "category": "verify",
+            "badge": "Fix Built · Needs Live Test",
+            "badgeClass": "status-verify",
             "title": "Google AI Overview inline entity links, live YouTube cards & Wikipedia/4chan cleanup (DR-008, DR-009)",
             "file": "src/content/readability.js · src/shared/text-processing.js",
             "detail": "Fixed in 67c65fe: preserves inline [role='button'] entity names ('David Baszucki'), filters live YouTube embeds, stops Wikipedia at See also/External links, reads all 4chan board-index threads without .summary, formats bare URLs & Unicode minus (−).",
@@ -363,9 +371,9 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Git versioning, automatic snapshots & distilled debug reports (DR-001–DR-009)",
+            "title": "Git versioning, automatic snapshots & distilled debug reports (DR-001–DR-010)",
             "file": ".git/hooks/post-commit · docs/debug-reports/",
-            "detail": f"Active on branch '{git_info.get('branch', 'main')}' with {git_info.get('commitCount', 1)} commit(s); 9 debug reports distilled into compact Markdown.",
+            "detail": f"Active on branch '{git_info.get('branch', 'main')}' with {git_info.get('commitCount', 1)} commit(s); 10 debug reports distilled into compact Markdown.",
         })
 
     if has_test_suite:
@@ -373,9 +381,9 @@ def build_issues(git_info: dict) -> list:
             "category": "resolved",
             "badge": "Resolved",
             "badgeClass": "status-done",
-            "title": "Automated test suite expanded to 173 assertions (US-09 Phase 1 + Fix Sprint)",
+            "title": "Automated test suite expanded to 218 assertions (US-09 + Fix Sprint + US-11/12/13)",
             "file": "scripts/test.py",
-            "detail": "Zero-dependency runner (173 JS assertions across 16 site-family fixtures + Kokoro/Queue/Highlighter regressions + manifest/WASM/syntax checks) runs in ~2 seconds.",
+            "detail": "Zero-dependency runner (218 JS assertions across 16 site-family fixtures + YouTube Shorts/Section Switcher/Verbosity/SPA + strict MockNodeList + Kokoro/Queue/Highlighter checks) runs in ~2 seconds.",
         })
 
     issues.append({
@@ -605,8 +613,8 @@ def main():
             "authoredFiles": scan["authoredFiles"],
             "providers": 6,
             "packageSize": scan["packageSize"],
-            "testsLabel": "173 / 173 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
-            "focusLabel": "67c65fe built · Ready for live re-test",
+            "testsLabel": "218 / 218 tests" if (ROOT / "scripts" / "test.py").exists() else "37 / 37 tests",
+            "focusLabel": "US-11/12/13 built (218/218) · Ready for live test",
         },
         "diff": diff,
         "segments": segments,

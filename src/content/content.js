@@ -1,8 +1,13 @@
 import { ext, sendRuntimeMessage } from '../shared/browser-api.js';
 import { MSG } from '../shared/constants.js';
-import { extractReadablePageText } from './readability.js';
+import {
+  extractReadablePageText,
+  extractReadableFromRoot,
+  resolveSectionFromTarget,
+  detectPageSections,
+} from './readability.js';
 import { PageHighlighter } from './highlighter.js';
-import { AudioQueue } from './audio-queue.js';
+import { AudioQueue, SpaRouteWatcher } from './audio-queue.js';
 import { FloatingPlayerUI } from './player-ui.js';
 
 if (!window.__VOXBRIDGE_INITIALIZED__) {
@@ -15,18 +20,149 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
     // Ignore
   }
 
+  const OVERLAY_ID = 'voxbridge-section-overlay';
   const highlighter = new PageHighlighter();
   let lastConfig = null;
+  let lastContextTarget = null;
+  let pageSections = [];
+  let activeSectionId = null;
+  let sectionOverlayEl = null;
+
+  // Track right-clicked DOM target (penetrating open Shadow DOM) for "Read This Section" (US-12)
+  document.addEventListener(
+    'contextmenu',
+    (e) => {
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : null;
+      const candidate = (path && path[0]) || e.target || null;
+      if (candidate && candidate.nodeType === 1) {
+        if (candidate.id !== 'voxbridge-player-host' && candidate.id !== OVERLAY_ID) {
+          lastContextTarget = candidate;
+        }
+      } else if (candidate && candidate.nodeType === 3 && candidate.parentElement) {
+        lastContextTarget = candidate.parentElement;
+      }
+    },
+    true
+  );
+
+  function hideSectionOverlay() {
+    if (sectionOverlayEl) {
+      sectionOverlayEl.remove();
+      sectionOverlayEl = null;
+    }
+  }
+
+  function showSectionOverlay(section) {
+    hideSectionOverlay();
+    if (!section?.element || typeof section.element.getBoundingClientRect !== 'function') return;
+    const rect = section.element.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) return;
+
+    const overlay = document.createElement('div');
+    overlay.id = OVERLAY_ID;
+    overlay.style.cssText = [
+      'position:fixed',
+      `left:${Math.max(0, Math.round(rect.left))}px`,
+      `top:${Math.max(0, Math.round(rect.top))}px`,
+      `width:${Math.min(window.innerWidth, Math.round(rect.width))}px`,
+      `height:${Math.min(window.innerHeight, Math.round(rect.height))}px`,
+      'border:2px solid #6366f1',
+      'background:rgba(99, 102, 241, 0.12)',
+      'border-radius:10px',
+      'pointer-events:none',
+      'z-index:2147483646',
+      'box-sizing:border-box',
+      'transition:all 100ms ease',
+    ].join(';');
+
+    const pill = document.createElement('div');
+    pill.textContent = section.label;
+    pill.style.cssText = [
+      'position:absolute',
+      'top:6px',
+      'left:8px',
+      'background:#4f46e5',
+      'color:#ffffff',
+      'font:600 11px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+      'padding:3px 8px',
+      'border-radius:999px',
+      'box-shadow:0 2px 8px rgba(0,0,0,0.3)',
+    ].join(';');
+    overlay.appendChild(pill);
+    document.documentElement.appendChild(overlay);
+    sectionOverlayEl = overlay;
+  }
+
+  function refreshDetectedSections(activeElement, activeLabel, settings) {
+    const detected = detectPageSections(new WeakMap(), settings || {});
+    let activeSec = detected.find((s) => s.element === activeElement) || null;
+    if (!activeSec && activeElement && activeElement !== document.body) {
+      activeSec = {
+        id: 'sec-active',
+        label: activeLabel || 'Section',
+        element: activeElement,
+        kind: 'section',
+      };
+      detected.unshift(activeSec);
+    }
+    pageSections = detected;
+    activeSectionId = activeSec ? activeSec.id : null;
+    player.setSections(pageSections, activeSectionId, activeLabel || activeSec?.label || '');
+  }
+
+  const routeWatcher = new SpaRouteWatcher({
+    onRouteChange: () => {
+      if (!player.host) return;
+      hideSectionOverlay();
+      queue.invalidateForRouteChange();
+      highlighter.clear();
+      pageSections = [];
+      activeSectionId = null;
+      player.setSections([], null, '');
+      player.showRouteChanged(true, 'Page changed — click Refresh to read this page');
+    },
+  });
 
   const player = new FloatingPlayerUI({
-    onTogglePlay: () => queue.togglePlayPause(),
+    onTogglePlay: () => {
+      if (queue.status === 'stale') {
+        startReading({ mode: 'page', presetId: queue.presetId }).catch(() => {});
+        return;
+      }
+      queue.togglePlayPause();
+    },
+    onStopPlayback: () => {
+      hideSectionOverlay();
+      queue.stop();
+      highlighter.clear();
+    },
     onPrev: () => queue.prev(),
     onNext: () => queue.next(),
     onJumpTo: (idx) => queue.jumpTo(idx),
     onSpeedChange: (speed) => queue.setSpeed(speed),
     onPresetChange: (presetId) => queue.switchPreset(presetId),
     onChunkModeChange: (mode) => queue.setChunkingMode(mode),
+    onRefreshPage: () => {
+      startReading({ mode: 'page', presetId: queue.presetId }).catch((err) => {
+        player.showNotice({ type: 'error', text: err.message });
+      });
+    },
+    onHoverSection: (secId) => {
+      const sec = pageSections.find((s) => s.id === secId);
+      if (sec) showSectionOverlay(sec);
+    },
+    onLeaveSection: () => hideSectionOverlay(),
+    onSelectSection: (secId) => {
+      const sec = pageSections.find((s) => s.id === secId);
+      if (!sec || !lastConfig) return;
+      hideSectionOverlay();
+      readSpecificSection(sec, lastConfig, queue.presetId).catch((err) => {
+        player.showNotice({ type: 'error', text: err.message });
+      });
+    },
     onStop: () => {
+      routeWatcher.stop();
+      hideSectionOverlay();
       queue.stop();
       highlighter.clear();
     },
@@ -48,6 +184,34 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
     },
   });
 
+  async function readSpecificSection(section, config, presetId) {
+    const extracted = extractReadableFromRoot(section.element, {
+      ...(config.settings || {}),
+      explicitSection: section.kind !== 'main',
+    });
+    const text = extracted.text;
+    const highlightRoot = extracted.root || section.element;
+
+    player.showRouteChanged(false);
+    player.showNotice(null);
+    routeWatcher.syncCurrentUrl();
+    activeSectionId = section.id;
+    player.setSections(pageSections, activeSectionId, section.label);
+
+    if (!text) {
+      player.showNotice({ type: 'error', text: `No readable text found in "${section.label}".` });
+      return;
+    }
+
+    if (config.settings?.highlightSpoken !== false) {
+      highlighter.indexRoot(highlightRoot);
+    } else {
+      highlighter.clear();
+    }
+
+    await queue.start(text, { config, presetId });
+  }
+
   async function startReading({ mode, presetId, selectionText }) {
     const res = await sendRuntimeMessage({ type: MSG.GET_CONFIG });
     if (!res?.ok || !res.config) {
@@ -55,9 +219,11 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
     }
     const config = res.config;
     lastConfig = config;
+    hideSectionOverlay();
 
     let text = '';
     let highlightRoot = document.body;
+    let activeLabel = '';
 
     if (mode === 'selection') {
       const sel = window.getSelection();
@@ -67,23 +233,50 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
         const container = sel.getRangeAt(0).commonAncestorContainer;
         highlightRoot = container.nodeType === 1 ? container : (container.parentElement || document.body);
       }
+      activeLabel = 'Selection';
+    } else if (mode === 'section') {
+      const resolved = resolveSectionFromTarget(lastContextTarget);
+      const extracted = extractReadableFromRoot(resolved.element, {
+        ...(config.settings || {}),
+        explicitSection: resolved.kind !== 'main',
+      });
+      text = extracted.text;
+      highlightRoot = extracted.root || resolved.element;
+      activeLabel = resolved.label;
     } else {
-      const extracted = extractReadablePageText();
+      const extracted = extractReadablePageText(config.settings || {});
       text = extracted.text;
       highlightRoot = extracted.root || document.body;
+      activeLabel = '';
     }
 
     player.mount(
       config.settings?.playerCorner || 'bottom-right',
       config.settings?.theme || 'auto'
     );
+    player.showRouteChanged(false);
     player.showNotice(null);
     player.showDownloadProgress(null);
+    routeWatcher.start();
+    routeWatcher.syncCurrentUrl();
+
+    if (mode === 'selection') {
+      pageSections = [];
+      activeSectionId = null;
+      player.setSections([], null, 'Selection');
+    } else {
+      refreshDetectedSections(highlightRoot, activeLabel, config.settings);
+    }
 
     if (!text) {
       player.showNotice({
         type: 'error',
-        text: mode === 'selection' ? 'Highlight some text first, then right-click to read.' : 'No readable article text found on this page.',
+        text:
+          mode === 'selection'
+            ? 'Highlight some text first, then right-click to read.'
+            : mode === 'section'
+              ? 'No readable text found in that section.'
+              : 'No readable article text found on this page.',
       });
       return;
     }
@@ -112,6 +305,8 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
     }
 
     if (message.type === MSG.STOP_READING) {
+      routeWatcher.stop();
+      hideSectionOverlay();
       queue.stop();
       highlighter.clear();
       player.unmount();

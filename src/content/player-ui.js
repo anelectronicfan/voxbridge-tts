@@ -334,11 +334,98 @@ const PLAYER_CSS = `
     font-size: 11.5px;
   }
   .vb-download.show { display: block; }
+
+  .vb-route-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 9px;
+    background: var(--vb-warn-bg);
+    color: var(--vb-warn-text);
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+  .vb-route-banner.show { display: flex; }
+  .vb-route-refresh {
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    border-radius: 7px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    font-family: inherit;
+  }
+  .vb-route-refresh:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  .vb-section-bar {
+    display: none;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .vb-section-bar.show { display: flex; }
+  .vb-section-active-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--vb-muted);
+  }
+  .vb-section-active-label {
+    color: var(--vb-text);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .vb-section-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .vb-section-chip {
+    border: 1px solid var(--vb-border);
+    background: var(--vb-surface);
+    color: var(--vb-muted);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+    max-width: 140px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .vb-section-chip:hover {
+    background: var(--vb-surface-hover);
+    color: var(--vb-text);
+    border-color: var(--vb-accent);
+  }
+  .vb-section-chip.active {
+    background: rgba(99, 102, 241, 0.22);
+    border-color: var(--vb-accent);
+    color: var(--vb-text);
+    font-weight: 600;
+  }
+  .vb-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
 `;
 
 const ICONS = {
   play: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>',
   pause: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+  stop: '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   spinner: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9" opacity="0.28"/><path d="M21 12a9 9 0 0 0-9-9" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/></path></svg>',
   prev: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>',
   next: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>',
@@ -391,8 +478,19 @@ export class FloatingPlayerUI {
           </div>
         </div>
         <div class="vb-body">
+          <div class="vb-route-banner" id="vb-route-banner">
+            <span id="vb-route-text">Page changed — click Refresh to read this page</span>
+            <button class="vb-route-refresh" id="vb-btn-refresh" type="button">Refresh</button>
+          </div>
           <div class="vb-notice" id="vb-notice"></div>
           <div class="vb-download" id="vb-download"></div>
+          <div class="vb-section-bar" id="vb-section-bar">
+            <div class="vb-section-active-row">
+              <span>Section:</span>
+              <span class="vb-section-active-label" id="vb-section-label">Main Content</span>
+            </div>
+            <div class="vb-section-chips" id="vb-section-chips"></div>
+          </div>
           <div class="vb-sentence-box" id="vb-sentence">Preparing speech…</div>
           <div class="vb-transcript" id="vb-transcript"></div>
           <div class="vb-progress-wrap">
@@ -406,6 +504,7 @@ export class FloatingPlayerUI {
             <div class="vb-transport">
               <button class="vb-btn" id="vb-btn-prev" title="Previous sentence">${ICONS.prev}</button>
               <button class="vb-btn vb-btn-primary" id="vb-btn-play" title="Play / Pause">${ICONS.play}</button>
+              <button class="vb-btn" id="vb-btn-stop" title="Stop playback (keep player open)">${ICONS.stop}</button>
               <button class="vb-btn" id="vb-btn-next" title="Next sentence">${ICONS.next}</button>
             </div>
             <select class="vb-select" id="vb-speed" title="Playback speed">
@@ -436,12 +535,19 @@ export class FloatingPlayerUI {
       sub: shadow.getElementById('vb-sub'),
       notice: shadow.getElementById('vb-notice'),
       download: shadow.getElementById('vb-download'),
+      routeBanner: shadow.getElementById('vb-route-banner'),
+      routeText: shadow.getElementById('vb-route-text'),
+      btnRefresh: shadow.getElementById('vb-btn-refresh'),
+      sectionBar: shadow.getElementById('vb-section-bar'),
+      sectionLabel: shadow.getElementById('vb-section-label'),
+      sectionChips: shadow.getElementById('vb-section-chips'),
       sentence: shadow.getElementById('vb-sentence'),
       transcript: shadow.getElementById('vb-transcript'),
       progress: shadow.getElementById('vb-progress'),
       statusLabel: shadow.getElementById('vb-status-label'),
       counter: shadow.getElementById('vb-counter'),
       btnPlay: shadow.getElementById('vb-btn-play'),
+      btnStop: shadow.getElementById('vb-btn-stop'),
       btnPrev: shadow.getElementById('vb-btn-prev'),
       btnNext: shadow.getElementById('vb-btn-next'),
       btnList: shadow.getElementById('vb-btn-list'),
@@ -485,8 +591,10 @@ export class FloatingPlayerUI {
 
   bindEvents() {
     this.els.btnPlay.addEventListener('click', () => this.callbacks.onTogglePlay?.());
+    this.els.btnStop.addEventListener('click', () => this.callbacks.onStopPlayback?.());
     this.els.btnPrev.addEventListener('click', () => this.callbacks.onPrev?.());
     this.els.btnNext.addEventListener('click', () => this.callbacks.onNext?.());
+    this.els.btnRefresh.addEventListener('click', () => this.callbacks.onRefreshPage?.());
     this.els.btnSettings.addEventListener('click', () => this.callbacks.onOpenOptions?.());
     this.els.btnClose.addEventListener('click', () => {
       this.callbacks.onStop?.();
@@ -566,7 +674,8 @@ export class FloatingPlayerUI {
         : 'Play';
 
     const statusLabels = {
-      idle: 'Idle',
+      idle: 'Stopped',
+      stale: 'Page changed',
       loading: 'Synthesizing…',
       playing: 'Speaking',
       paused: 'Paused',
@@ -575,17 +684,24 @@ export class FloatingPlayerUI {
       handoff: 'Sent to Voicebox',
     };
     this.els.statusLabel.textContent = statusLabels[state.status] || state.status;
+    if (this.els.btnStop) {
+      this.els.btnStop.disabled = state.status === 'idle' || state.status === 'stale';
+    }
 
     const total = state.total || 0;
     const displayNum = total > 0 ? Math.min(total, state.currentIndex + 1) : 0;
     this.els.counter.textContent = `${displayNum} / ${total}`;
     const pct = total > 0 ? Math.round((displayNum / total) * 100) : 0;
-    this.els.progress.style.width = `${state.status === 'ended' ? 100 : pct}%`;
+    this.els.progress.style.width = `${state.status === 'ended' ? 100 : state.status === 'idle' || state.status === 'stale' ? 0 : pct}%`;
 
     this.els.sentence.textContent =
       state.status === 'ended'
         ? 'Finished reading.'
-        : state.currentSentence || 'Preparing speech…';
+        : state.status === 'stale'
+          ? 'Page navigated — click Refresh above to read the new page.'
+          : state.status === 'idle'
+            ? (total > 0 ? 'Stopped. Click Play to start from the beginning.' : 'Ready.')
+            : state.currentSentence || 'Preparing speech…';
 
     // Sync speed selector
     const speedVal = Number(state.speed) || 1.0;
@@ -642,6 +758,49 @@ export class FloatingPlayerUI {
     });
   }
 
+  showRouteChanged(show, message = 'Page changed — click Refresh to read this page') {
+    if (!this.els.routeBanner) return;
+    this.els.routeBanner.classList.toggle('show', Boolean(show));
+    if (this.els.routeText && message) {
+      this.els.routeText.textContent = message;
+    }
+  }
+
+  setSections(sections = [], activeId = null, activeLabel = '') {
+    if (!this.els.sectionBar || !this.els.sectionChips) return;
+    const list = Array.isArray(sections) ? sections : [];
+    if (list.length === 0 && !activeLabel) {
+      this.els.sectionBar.classList.remove('show');
+      this.els.sectionChips.innerHTML = '';
+      return;
+    }
+
+    this.els.sectionBar.classList.add('show');
+    const activeSec = list.find((s) => s.id === activeId);
+    if (this.els.sectionLabel) {
+      this.els.sectionLabel.textContent = activeLabel || activeSec?.label || 'Main Content';
+    }
+
+    this.els.sectionChips.innerHTML = '';
+    for (const sec of list) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `vb-section-chip${sec.id === activeId ? ' active' : ''}`;
+      chip.dataset.sectionId = sec.id;
+      chip.textContent = sec.label;
+      chip.title = `Switch to ${sec.label}`;
+      chip.addEventListener('mouseenter', () => this.callbacks.onHoverSection?.(sec.id));
+      chip.addEventListener('focus', () => this.callbacks.onHoverSection?.(sec.id));
+      chip.addEventListener('mouseleave', () => this.callbacks.onLeaveSection?.());
+      chip.addEventListener('blur', () => this.callbacks.onLeaveSection?.());
+      chip.addEventListener('click', () => {
+        this.callbacks.onLeaveSection?.();
+        this.callbacks.onSelectSection?.(sec.id);
+      });
+      this.els.sectionChips.appendChild(chip);
+    }
+  }
+
   showNotice(notice) {
     if (!this.els.notice) return;
     if (!notice || !notice.text) {
@@ -666,6 +825,7 @@ export class FloatingPlayerUI {
   }
 
   unmount() {
+    this.callbacks.onLeaveSection?.();
     if (this.host) {
       this.host.remove();
       this.host = null;
