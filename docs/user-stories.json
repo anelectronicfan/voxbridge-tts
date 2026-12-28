@@ -57,7 +57,7 @@
       "story": "As the project owner, I want Git-tied visual snapshots, tracked user stories, and compact text summaries of large screen recordings stored in the repo so every chat shares clear context.",
       "source": "Provided (architecture chat)",
       "status": "verified",
-      "statusLabel": "Verified (DR-001–DR-010 + Auto Snapshots)",
+      "statusLabel": "Verified (DR-001–DR-013 + Auto Snapshots)",
       "relatedFiles": ["scripts/record-snapshot.py", "docs/user-stories.json", "docs/debug-reports/TEMPLATE.md"],
       "acceptance": "Git post-commit hook preserves snapshots automatically; user stories and distilled debug reports (including spoken commentary) appear in the interactive dashboard."
     },
@@ -140,6 +140,36 @@
       "statusLabel": "Fix Built · Needs Live Android Test",
       "relatedFiles": ["scripts/build.py", "src/background/index.js", "src/shared/browser-api.js", "src/options/options.js", "src/content/audio-queue.js", "src/content/player-ui.js", "src/popup/popup.css", "scripts/test.py"],
       "acceptance": "Firefox manifest declares gecko_android >= 120.0; background script guards missing contextMenus; Tailscale/LAN optional host permission requests strip ports and handle Promise-only browser.permissions; AudioQueue syncs MediaSession metadata/playbackState/handlers and clears on stop/route-change; FloatingPlayerUI supports touch-action dragging, width-aware drag clamping, @media (max-width: 480px) layout, touch-safe Section Switcher chips, and full-width mobile popup sheet."
+    },
+    {
+      "id": "US-15",
+      "title": "Extraction-only site compatibility harness & visual 'eye drift' reading-order rubric",
+      "story": "As a developer/agent testing site-wide compatibility across many webpages, I want to run VoxBridge's DOM extraction and chunking without audio generation and evaluate the ordered transcript against a documented human visual reading-order ('eye drift') rubric.",
+      "source": "Provided (DR-011 voice memo)",
+      "status": "planned",
+      "statusLabel": "Proposed Backlog (DR-011)",
+      "relatedFiles": ["src/content/readability.js", "src/shared/text-processing.js", "src/content/content.js", "scripts/test.py"],
+      "acceptance": "A no-TTS dry-run / transcript-capture harness extracts ordered chunks from target pages cleanly and pairs with a documented visual-saliency & reading-order rubric so agents can audit real websites against natural human eye drift."
+    },
+    {
+      "id": "US-16",
+      "title": "Storyteller Mode: hybrid multi-voice cast narration, lookahead acting & adaptive AI music",
+      "story": "As a fiction/long-form listener, I want an optional Storyteller Mode where a casting orchestrator mixes fast in-browser narration with context-aware character actor voice models (pre-synthesized via lookahead) and optional mood-matched AI background music—and potentially extends to privately voicing static HTML games.",
+      "source": "Provided (DR-012 & DR-013 voice memos)",
+      "status": "planned",
+      "statusLabel": "Proposed Backlog / R&D (DR-012, DR-013)",
+      "relatedFiles": ["src/shared/text-processing.js", "src/content/audio-queue.js", "src/providers/index.js", "src/background/index.js", "src/options/options.js", "src/content/player-ui.js"],
+      "acceptance": "Phased R&D: (1) per-chunk voice/provider routing in AudioQueue, (2) lookahead dialogue attribution & casting director passing story context to character models, (3) optional Web Audio AI background music with speech ducking, plus optional static HTML game voicing spike (private use)."
+    },
+    {
+      "id": "US-17",
+      "title": "Rename VoxBridge to a new product name",
+      "story": "As the project owner, I want to rename VoxBridge so the extension, documentation, user-facing labels, generated artifacts, and future releases use the approved new product name consistently.",
+      "source": "Provided (user request)",
+      "status": "planned",
+      "statusLabel": "Proposed Backlog",
+      "relatedFiles": ["src/manifest.base.json", "src/popup/popup.html", "src/options/options.html", "src/shared/constants.js", "README.md", "scripts/build.py"],
+      "acceptance": "A final replacement name is approved; all user-visible branding, extension metadata, menus, documentation, build artifacts, and test expectations are updated without changing provider behavior or stored user settings unless a migration is explicitly designed."
     }
   ]
 }
