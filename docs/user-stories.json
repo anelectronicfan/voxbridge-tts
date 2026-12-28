@@ -180,6 +180,36 @@
       "statusLabel": "Proposed Backlog",
       "relatedFiles": ["scripts/build.py", "README.md", "dist/chrome/", "dist/firefox/"],
       "acceptance": "Provide a documented and/or scripted developer workflow that keeps Chromium development installs persistent, makes rebuild-and-reload one click or one command, clearly handles Firefox's temporary-add-on persistence limitation, and never overwrites user settings or production/browser-store installation paths."
+    },
+    {
+      "id": "US-19",
+      "title": "Explore NVIDIA App MCP integration use cases before enabling it",
+      "story": "As the project owner, I want to understand what the NVIDIA App MCP server could enable for VoxBridge development and Windows workflows before granting it access, so the integration is only configured if it provides a clear, useful capability.",
+      "source": "Provided (user request)",
+      "status": "planned",
+      "statusLabel": "Exploration Flag - Not Enabled",
+      "relatedFiles": ["docs/user-stories.json", "C:\\Users\\yufan\\.codex\\config.toml"],
+      "acceptance": "Produce a short use-case assessment covering possible NVIDIA App control, capture/debugging, performance/driver inspection, and automation benefits; document required permissions and limits; make no MCP configuration change unless a later explicit approval is given."
+    },
+    {
+      "id": "US-20",
+      "title": "Choose a preset model from a dropdown or add a custom model ID",
+      "story": "As a listener configuring a preset, I want to choose a model supported by my provider without memorising its exact ID, and add a model when it is missing from the list.",
+      "source": "Provided (user request during Windows Voicebox testing)",
+      "status": "planned",
+      "statusLabel": "Proposed Backlog",
+      "relatedFiles": ["src/options/options.html", "src/options/options.js", "src/providers/index.js", "scripts/test.py"],
+      "acceptance": "The preset Model dropdown reflects the selected provider and mode, including tts-1 for Voicebox in OpenAI-compatible mode. Add custom model lets users enter and reuse an ID for that provider even when model discovery is unavailable. Existing preset values remain intact, including unlisted IDs and the provider default. Saving and reopening a preset preserves the selection."
+    },
+    {
+      "id": "US-21",
+      "title": "Show the selected voice by name and make switching voices obvious",
+      "story": "As a listener editing a preset, I want to see which voice is selected and choose another by name without clearing a long profile ID or guessing where to click.",
+      "source": "Provided (Windows Voicebox testing: Fetch Voices reported two voices but showed only a UUID)",
+      "status": "planned",
+      "statusLabel": "Proposed Backlog",
+      "relatedFiles": ["src/options/options.html", "src/options/options.js", "src/providers/voicebox.js", "scripts/test.py"],
+      "acceptance": "In Edge and Firefox, Fetch Voices populates a clearly labelled Voice dropdown with a visible arrow. Show the current voice by name or explicitly indicate the provider default. With two profiles, opening the dropdown shows both names and marks the selection. Users can switch by mouse or keyboard without clearing the field. Saving and reopening preserves the chosen name and uses its ID for playback. Refreshing never silently replaces the selection. If a saved ID cannot be resolved, flag it and keep manual ID entry available."
     }
   ]
 }
