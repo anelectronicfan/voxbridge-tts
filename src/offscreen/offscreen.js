@@ -43,11 +43,18 @@ function enqueueInference(task, { clientId = 'default', token = null } = {}) {
   return next;
 }
 
-async function ensureModel({ modelId, dtype, device }) {
+let activeProgressTabId = null;
+
+async function ensureModel({ modelId, dtype, device, tabId = null }) {
   const resolved = resolveKokoroDeviceAndDtype(device || 'auto', dtype || 'q8');
   const key = `${modelId}|${resolved.dtype}|${resolved.device}`;
+  const fallbackKey = `${modelId}|${dtype || 'q8'}|wasm`;
 
-  if (tts && loadedKey === key) return tts;
+  if (tts && (loadedKey === key || loadedKey === fallbackKey)) return tts;
+
+  if (typeof tabId === 'number') {
+    activeProgressTabId = tabId;
+  }
 
   if (!loadingPromise) {
     loadingPromise = (async () => {
@@ -71,11 +78,13 @@ async function ensureModel({ modelId, dtype, device }) {
             if (typeof info?.progress === 'number') {
               ext.runtime.sendMessage({
                 type: MSG.KOKORO_PROGRESS,
+                targetTabId: activeProgressTabId,
                 payload: {
                   status: info.status || 'downloading',
                   file: info.file || '',
                   progress: Math.round(info.progress),
                   device: `${dev}/${dt}`,
+                  tabId: activeProgressTabId,
                 },
               }).catch?.(() => {});
             }
@@ -90,7 +99,9 @@ async function ensureModel({ modelId, dtype, device }) {
         if (resolved.device === 'webgpu') {
           const fallbackDtype = dtype || 'q8';
           tts = await loadWithDevice('wasm', fallbackDtype);
-          loadedKey = `${modelId}|${fallbackDtype}|wasm`;
+          // Store requested key so subsequent chunks reuse the fallback WASM session
+          // instead of retrying WebGPU and reloading the model on every sentence.
+          loadedKey = key;
         } else {
           throw err;
         }
@@ -128,6 +139,7 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       device,
       clientId = 'default',
       token = null,
+      tabId = null,
     } = message.payload || {};
     enqueueInference(
       async () => {
@@ -138,6 +150,7 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           modelId: modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
           dtype: dtype || 'q8',
           device: device || 'auto',
+          tabId,
         });
         if (isSuperseded(clientId, token)) {
           return { ok: true, cancelled: true };

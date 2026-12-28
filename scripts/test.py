@@ -81,6 +81,15 @@ def check_manifests_and_vendor():
             for js_rel in cs.get("js", []):
                 assert (d / js_rel).is_file(), f"{target}: missing content script {js_rel}"
 
+        war_resources = [
+            res
+            for block in m.get("web_accessible_resources", [])
+            for res in block.get("resources", [])
+        ]
+        assert not any("kokoro" in r for r in war_resources), (
+            f"{target}: vendor/kokoro must not be exposed in web_accessible_resources"
+        )
+
         if target == "chrome":
             assert (d / m["background"]["service_worker"]).is_file(), "chrome: missing service_worker"
             assert "offscreen" in m.get("permissions", []), "chrome: missing offscreen permission"
@@ -272,8 +281,26 @@ if (typeof globalThis.Blob !== 'function') {
 }
 if (typeof globalThis.AbortController !== 'function') {
   globalThis.AbortController = class MockAbortController {
-    constructor() { this.signal = { aborted: false }; }
-    abort() { this.signal.aborted = true; }
+    constructor() {
+      const listeners = [];
+      this.signal = {
+        aborted: false,
+        addEventListener(ev, fn) {
+          if (ev === 'abort' && typeof fn === 'function') listeners.push(fn);
+        },
+        removeEventListener(ev, fn) {
+          if (ev !== 'abort') return;
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
+      };
+      this._listeners = listeners;
+    }
+    abort() {
+      if (this.signal.aborted) return;
+      this.signal.aborted = true;
+      for (const fn of this._listeners.slice()) fn();
+    }
   };
 }
 // Always install deterministic timer queue for fast, synchronous unit tests under jsc
@@ -424,7 +451,7 @@ async function testKokoroSuite() {
     stripEsm('src/shared/browser-api.js') + '\n' +
     stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/providers/kokoro-browser.js') + '\n' +
-    'return { resolveKokoroDeviceAndDtype, encodeFloat32ToWavBlob, enqueueKokoroInference, cancelKokoroRequests, clampKokoroSpeed };'
+    'return { resolveKokoroDeviceAndDtype, encodeFloat32ToWavBlob, enqueueKokoroInference, cancelKokoroRequests, clampKokoroSpeed, ensureDirectKokoroModel, resetDirectKokoroModelForTest };'
   )();
 
   // WebGPU must ALWAYS force fp32 regardless of requested quantization
@@ -563,7 +590,38 @@ async function testKokoroSuite() {
   assertEq(br2?.cancelled, true, 'cancelKokoroRequests marks queued jobs cancelled');
   assertEq(cancelledTaskRan, false, 'cancelled Kokoro task never runs');
 
-  print('  PASS: Kokoro precision rules, 16-bit PCM WAV, speed clamping, and stale-queue superseding verified');
+  // H3: WebGPU -> WASM fallback caches under requested key so subsequent chunks do NOT reload the model
+  globalThis.navigator = { gpu: {}, userAgent: 'Chrome/130' };
+  mod.resetDirectKokoroModelForTest();
+  const loadCalls = [];
+  const fakeInstance = { generate: async () => ({ audio: new Float32Array([0.1]), sampling_rate: 24000 }) };
+  const fakeImport = async () => ({
+    env: { backends: { onnx: { wasm: {} } } },
+    KokoroTTS: {
+      from_pretrained: async (_id, opts) => {
+        loadCalls.push(`${opts.device}|${opts.dtype}`);
+        if (opts.device === 'webgpu') throw new Error('WebGPU adapter unavailable');
+        return fakeInstance;
+      },
+    },
+  });
+  const inst1 = await mod.ensureDirectKokoroModel({
+    modelId: 'onnx-community/Kokoro-82M-v1.0-ONNX',
+    requestedDevice: 'auto',
+    requestedDtype: 'q8',
+    importModule: fakeImport,
+  });
+  const inst2 = await mod.ensureDirectKokoroModel({
+    modelId: 'onnx-community/Kokoro-82M-v1.0-ONNX',
+    requestedDevice: 'auto',
+    requestedDtype: 'q8',
+    importModule: fakeImport,
+  });
+  assertEq(inst1, fakeInstance, 'H3: first load falls back from WebGPU fp32 to WASM q8');
+  assertEq(inst2, fakeInstance, 'H3: second chunk returns cached WASM instance');
+  assertEq(loadCalls.join(','), 'webgpu|fp32,wasm|q8', 'H3: subsequent chunks reuse WASM session without reloading');
+
+  print('  PASS: Kokoro precision rules, 16-bit PCM WAV, speed clamping, fallback cache & stale-queue superseding verified');
 }
 
 // ============================================================================
@@ -913,7 +971,63 @@ async function testAudioQueueSuite() {
   watcher.check();
   assertEq(routeEvents.length, 1, 'US-11 SPA watcher: stops firing after stop()');
 
-  print('  PASS: AudioQueue fallback, pause-during-loading, paused jump, skip debounce, 2x rate, HUD Stop & SPA route guard verified');
+  // 5l: H2 stale prefetch resolving during an earlier session must never poison/stall a subsequent jumpTo
+  let resolvePrefetchedChunk1;
+  runtimeHandler = (msg) => {
+    if (msg.type === 'VOXBRIDGE_KOKORO_CANCEL') return Promise.resolve({ ok: true });
+    if (msg.type === 'VOXBRIDGE_SYNTHESIZE') {
+      if (msg.payload.text.includes('Second HTTP sentence')) {
+        if (!resolvePrefetchedChunk1) {
+          return new Promise((r) => { resolvePrefetchedChunk1 = r; });
+        }
+        return Promise.resolve({ ok: true, audioBase64: btoa('chunk1-fresh'), mimeType: 'audio/mpeg', generatedSpeed: 1.0 });
+      }
+      return Promise.resolve({ ok: true, audioBase64: btoa('other'), mimeType: 'audio/mpeg', generatedSpeed: 1.0 });
+    }
+    return Promise.resolve({ ok: true });
+  };
+  const q10Played = [];
+  const q10HoldResolvers = [];
+  let markChunk0Playing;
+  const chunk0Playing = new Promise((r) => { markChunk0Playing = r; });
+  let markChunk1Playing;
+  const chunk1Playing = new Promise((r) => { markChunk1Playing = r; });
+  const q10 = new mod.AudioQueue({});
+  q10.playAudioPayload = async (b64) => {
+    const decoded = atob(b64);
+    q10Played.push(decoded);
+    if (q10Played.length === 1) markChunk0Playing();
+    if (decoded.startsWith('chunk1-')) markChunk1Playing();
+    return new Promise((r) => { q10HoldResolvers.push(r); });
+  };
+  const cfgHttp = mod.createDefaultConfig();
+  cfgHttp.settings.prefetchCount = 1;
+  cfgHttp.presets.find((p) => p.id === 'preset-kokoro-local').chunkingMode = mod.CHUNKING_MODES.SENTENCE;
+  q10.start(
+    'First HTTP sentence here. Second HTTP sentence here. Third HTTP sentence here.',
+    { config: cfgHttp, presetId: 'preset-kokoro-local' }
+  );
+  await chunk0Playing;
+  assert(typeof resolvePrefetchedChunk1 === 'function', 'H2: HTTP provider prefetches chunk 1 while chunk 0 plays');
+
+  // Jump to chunk 2 (bumping sessionId while chunk 1 prefetch is still in flight), then let old prefetch resolve
+  q10.jumpTo(2);
+  resolvePrefetchedChunk1({ ok: true, audioBase64: btoa('chunk1-prefetched'), mimeType: 'audio/mpeg', generatedSpeed: 1.0 });
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // Now jump back to chunk 1: it must play cleanly (either fresh or valid cached audio) and NOT stall in 'loading'
+  q10.jumpTo(1);
+  await chunk1Playing;
+  assert(
+    q10Played.includes('chunk1-fresh') || q10Played.includes('chunk1-prefetched'),
+    'H2: jumping to a previously prefetched chunk plays audio instead of stalling on {cancelled:true}'
+  );
+  assertEq(q10.status, 'playing', 'H2: queue transitions cleanly to playing after jumpTo');
+  q10.stop(false);
+  for (const r of q10HoldResolvers) r();
+
+  print('  PASS: AudioQueue fallback, pause-during-loading, paused jump, skip debounce, H2 prefetch cache, 2x rate, HUD Stop & SPA route guard verified');
 }
 
 // ============================================================================
@@ -2561,11 +2675,239 @@ async function testAndroidMobileSuite() {
   }
 }
 
+async function testPhase0SecuritySuite() {
+  print('\n=== Suite 9: Phase 0 Security, HTTP Abort/Timeout & Targeted Progress ===');
+  const prevBrowser = globalThis.browser;
+  const prevChrome = globalThis.chrome;
+  const prevFetch = globalThis.fetch;
+
+  try {
+    // 9a: H1 — storage redaction & URL sanitization + background sender policy
+    let storedData = {};
+    const tabMessages = [];
+    let onMessageListener = null;
+
+    globalThis.chrome = {
+      runtime: {
+        id: 'voxbridge-ext-id',
+        getURL: (p = '') => 'chrome-extension://voxbridge-ext-id/' + p,
+        onInstalled: { addListener: () => {} },
+        onStartup: { addListener: () => {} },
+        onMessage: { addListener: (fn) => { onMessageListener = fn; } },
+        openOptionsPage: () => {},
+      },
+      storage: {
+        local: {
+          get: (_k, cb) => cb && cb(storedData),
+          set: (obj, cb) => { Object.assign(storedData, obj); cb && cb(); },
+        },
+        onChanged: { addListener: () => {} },
+      },
+      tabs: {
+        query: (_q, cb) => cb && cb([{ id: 99 }]),
+        sendMessage: (tabId, msg, cb) => {
+          tabMessages.push({ tabId, msg });
+          cb && cb({ ok: true });
+        },
+      },
+    };
+    delete globalThis.browser;
+
+    const counters = { testProv: 0, listVoices: 0 };
+    const bgSec = new Function(
+      '__counters',
+      stripEsm('src/shared/browser-api.js') + '\n' +
+      stripEsm('src/shared/constants.js') + '\n' +
+      stripEsm('src/shared/storage.js') + '\n' +
+      'const console = { error: () => {}, warn: () => {}, log: () => {} };\n' +
+      'const testProviderConnection = async () => { __counters.testProv++; return { ok: true, message: "tested" }; };\n' +
+      'const listProviderVoices = async () => { __counters.listVoices++; return [{ id: "v1", name: "V1" }]; };\n' +
+      'const synthesizeWithProvider = async () => ({ audioBase64: "QUJD", mimeType: "audio/wav" });\n' +
+      'const cancelProviderSynthesis = () => {};\n' +
+      'const triggerVoiceboxHandoff = async () => ({ ok: true });\n' +
+      stripEsm('src/background/index.js') + '\n' +
+      'return { saveConfig, loadConfig, redactConfigForContentScript };'
+    )(counters);
+
+    const seeded = createDefaultConfigForSec();
+    function createDefaultConfigForSec() {
+      return {
+        defaultPresetId: 'preset-openai',
+        settings: {},
+        providers: [
+          {
+            id: 'prov-openai-cloud',
+            name: 'OpenAI Cloud',
+            type: 'openai_compat',
+            baseUrl: 'https://api.openai.com/v1',
+            apiKey: 'sk-SUPER-SECRET-KEY',
+            headersJson: '{"X-Secret":"top-secret"}',
+          },
+          {
+            id: 'prov-bad-scheme',
+            name: 'Bad Scheme',
+            type: 'custom_http',
+            baseUrl: 'file:///etc/passwd',
+          },
+        ],
+        presets: [
+          { id: 'preset-openai', name: 'OpenAI', providerId: 'prov-openai-cloud', voice: 'alloy', speed: 1.0 },
+        ],
+      };
+    }
+    await bgSec.saveConfig(seeded);
+    const savedCfg = await bgSec.loadConfig();
+    assertEq(savedCfg.providers[1].baseUrl, '', 'H1: storage sanitizes non-http(s) file:// provider URLs');
+
+    const callBroker = (message, sender) =>
+      new Promise((resolve) => {
+        const asyncHandled = onMessageListener(message, sender, (resp) => resolve(resp));
+        if (!asyncHandled) {
+          // Synchronous responses already resolved; if ignored completely, resolve undefined
+          Promise.resolve().then(() => resolve(undefined));
+        }
+      });
+
+    const contentSender = {
+      id: 'voxbridge-ext-id',
+      tab: { id: 42 },
+      url: 'https://evil.example.com/article',
+    };
+    const optionsTabSender = {
+      id: 'voxbridge-ext-id',
+      tab: { id: 7 },
+      url: 'chrome-extension://voxbridge-ext-id/options/options.html',
+    };
+    const popupSender = {
+      id: 'voxbridge-ext-id',
+      url: 'chrome-extension://voxbridge-ext-id/popup/popup.html',
+    };
+    const foreignExtSender = {
+      id: 'some-other-extension',
+      url: 'chrome-extension://some-other-extension/bg.html',
+    };
+
+    const foreignRes = await callBroker({ type: 'VOXBRIDGE_GET_CONFIG' }, foreignExtSender);
+    assertEq(foreignRes, undefined, 'H1: messages from foreign extension IDs are ignored');
+
+    const csCfgRes = await callBroker({ type: 'VOXBRIDGE_GET_CONFIG' }, contentSender);
+    assertEq(csCfgRes?.ok, true, 'H1: content script GET_CONFIG still succeeds');
+    assertEq(csCfgRes?.config?.providers?.[0]?.apiKey, undefined, 'H1: content script GET_CONFIG redacts plaintext apiKey');
+    assertEq(csCfgRes?.config?.providers?.[0]?.headersJson, undefined, 'H1: content script GET_CONFIG redacts custom headersJson');
+    assertEq(csCfgRes?.config?.providers?.[0]?.baseUrl, undefined, 'H1: content script GET_CONFIG omits internal baseUrl');
+
+    const optCfgRes = await callBroker({ type: 'VOXBRIDGE_GET_CONFIG' }, optionsTabSender);
+    assertEq(optCfgRes?.config?.providers?.[0]?.apiKey, 'sk-SUPER-SECRET-KEY', 'H1: options page in tab still receives full apiKey');
+
+    const csSave = await callBroker({ type: 'VOXBRIDGE_SAVE_CONFIG', config: seeded }, contentSender);
+    assertEq(csSave?.ok, false, 'H1: content script SAVE_CONFIG is rejected');
+
+    const csTest = await callBroker(
+      { type: 'VOXBRIDGE_TEST_PROVIDER', provider: { type: 'custom_http', baseUrl: 'http://127.0.0.1:9999' } },
+      contentSender
+    );
+    assertEq(csTest?.ok, false, 'H1: content script TEST_PROVIDER SSRF attempt is rejected');
+    assertEq(counters.testProv, 0, 'H1: rejected TEST_PROVIDER never invokes provider fetch');
+
+    const csVoices = await callBroker({ type: 'VOXBRIDGE_LIST_VOICES', provider: { type: 'openai_compat' } }, contentSender);
+    assertEq(csVoices?.ok, false, 'H1: content script LIST_VOICES is rejected');
+    assertEq(counters.listVoices, 0, 'H1: rejected LIST_VOICES never invokes provider fetch');
+
+    const popTest = await callBroker({ type: 'VOXBRIDGE_TEST_PROVIDER', provider: { type: 'web_speech' } }, popupSender);
+    assertEq(popTest?.ok, true, 'H1: popup extension page TEST_PROVIDER succeeds');
+    assertEq(counters.testProv, 1, 'H1: popup TEST_PROVIDER invokes testProviderConnection');
+
+    // Targeted KOKORO_PROGRESS routes to requesting tab (42) rather than active tab (99)
+    tabMessages.length = 0;
+    await callBroker(
+      { type: 'VOXBRIDGE_KOKORO_PROGRESS', targetTabId: 42, payload: { progress: 55, tabId: 42 } },
+      popupSender
+    );
+    assertEq(tabMessages.length, 1, 'Progress routing sends exactly 1 tab message');
+    assertEq(tabMessages[0].tabId, 42, 'KOKORO_PROGRESS routes to requesting tabId 42 instead of active tab 99');
+
+    // 9b: HTTP synthesis AbortController cancellation & timeout + custom-http scheme guard
+    let activeFetchSignal = null;
+    globalThis.fetch = (_url, opts = {}) => {
+      activeFetchSignal = opts.signal || null;
+      return new Promise((_resolve, reject) => {
+        if (opts.signal?.aborted) {
+          const e = new Error('Aborted');
+          e.name = 'AbortError';
+          reject(e);
+          return;
+        }
+        opts.signal?.addEventListener('abort', () => {
+          const e = new Error('Aborted');
+          e.name = 'AbortError';
+          reject(e);
+        });
+      });
+    };
+
+    const dispMod = new Function(
+      stripEsm('src/shared/browser-api.js') + '\n' +
+      stripEsm('src/shared/constants.js') + '\n' +
+      'const testVoicebox = async () => ({ ok: true });\n' +
+      'const listVoiceboxVoices = async () => [];\n' +
+      'const synthesizeVoicebox = async () => ({});\n' +
+      'const handoffVoiceboxSpeak = async () => ({ ok: true });\n' +
+      'const testElevenLabs = async () => ({ ok: true });\n' +
+      'const listElevenLabsVoices = async () => [];\n' +
+      'const synthesizeElevenLabs = async () => ({});\n' +
+      'const testKokoroBrowser = async () => ({ ok: true });\n' +
+      'const listKokoroBrowserVoices = () => [];\n' +
+      'const synthesizeKokoroBrowser = async () => ({});\n' +
+      'const cancelKokoroRequests = () => 1;\n' +
+      stripEsm('src/providers/openai-compat.js') + '\n' +
+      stripEsm('src/providers/custom-http.js') + '\n' +
+      stripEsm('src/providers/index.js') + '\n' +
+      'return { synthesizeWithProvider, cancelProviderSynthesis, testCustomHttp };'
+    )();
+
+    const inflight = dispMod.synthesizeWithProvider(
+      { type: 'openai_compat', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test' },
+      { voice: 'alloy', model: 'gpt-4o-mini-tts', speed: 1.0 },
+      'Cancel me in flight',
+      { clientId: 'tab-http-1', token: 1 }
+    );
+    await Promise.resolve();
+    assert(Boolean(activeFetchSignal) && activeFetchSignal.aborted === false, 'HTTP synthesis passes live AbortSignal to fetch');
+    dispMod.cancelProviderSynthesis('tab-http-1', 2);
+    assertEq(activeFetchSignal.aborted, true, 'cancelProviderSynthesis aborts in-flight HTTP fetch immediately');
+    const cancelledHttpRes = await inflight;
+    assertEq(cancelledHttpRes?.cancelled, true, 'Aborted HTTP synthesis resolves cleanly to { cancelled: true }');
+
+    // Timeout aborts hung HTTP server cleanly with descriptive error
+    let timedOutErr = '';
+    const hungP = dispMod.synthesizeWithProvider(
+      { type: 'openai_compat', baseUrl: 'http://127.0.0.1:8880/v1' },
+      { voice: 'af_heart', speed: 1.0 },
+      'Hung local server',
+      { clientId: 'tab-http-timeout', token: 1, timeoutMs: 20 }
+    ).catch((e) => { timedOutErr = e.message; });
+    await Promise.resolve();
+    globalThis.__flushTimers();
+    await hungP;
+    assert(timedOutErr.includes('timed out'), 'Hung HTTP synthesis times out cleanly with descriptive error');
+
+    const badSchemeRes = await dispMod.testCustomHttp({ baseUrl: 'file:///etc/hosts' });
+    assertEq(badSchemeRes.ok, false, 'Custom HTTP rejects non-http(s) URL schemes');
+
+    print('  PASS: H1 sender validation, key redaction, HTTP AbortController cancel/timeout & targeted progress verified');
+  } finally {
+    if (prevBrowser === undefined) delete globalThis.browser; else globalThis.browser = prevBrowser;
+    if (prevChrome === undefined) delete globalThis.chrome; else globalThis.chrome = prevChrome;
+    if (prevFetch === undefined) delete globalThis.fetch; else globalThis.fetch = prevFetch;
+  }
+}
+
 (async () => {
   await testKokoroSuite();
   await testAudioQueueSuite();
   await testProvidersSuite();
   await testAndroidMobileSuite();
+  await testPhase0SecuritySuite();
 
   print('\n========================================');
   print('JS Suites Summary: ' + passed + ' passed, ' + failed + ' failed');

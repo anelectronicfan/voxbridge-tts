@@ -5,8 +5,8 @@ source_recording: "Screen Recording 2026-12-27 at 1.53.05 pm.mov"
 browser: "Firefox"
 page_tested: "https://www.youtube.com/shorts/ (multiple Shorts with Comments drawer open)"
 commit: "f17d8de"
-status: "open"
-stories: ["US-01", "US-02", "US-04", "US-05", "US-07", "US-09"]
+status: "fixed"
+stories: ["US-01", "US-02", "US-04", "US-05", "US-07", "US-09", "US-11", "US-12", "US-13"]
 summary: "Post-67c65fe Firefox exploration on YouTube Shorts surfaced SPA stale-queue persistence across Short switches, Shorts UI chrome/counter/emoji extraction noise, and rich spoken product/UX feedback (Read This Section, HUD Stop button, Section Switcher, Accessibility presets, open-source roadmap)."
 ---
 

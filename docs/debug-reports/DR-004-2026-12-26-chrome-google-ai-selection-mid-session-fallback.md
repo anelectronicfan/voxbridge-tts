@@ -5,7 +5,7 @@ source_recording: "Screen Recording 2026-12-26 at 7.56.25 pm.mov"
 browser: "Chrome"
 page_tested: "https://www.google.com/search?q=kate+bishop"
 commit: "pre-5b836e0"
-status: "open"
+status: "fixed"
 stories: ["US-02", "US-04"]
 summary: "Chrome WebGPU cached Kokoro-82M and spoke chunk 1/2 cleanly, then lost the background connection on chunk 2/2 and switched mid-paragraph to Browser Voice."
 ---

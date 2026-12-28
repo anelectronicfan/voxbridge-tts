@@ -29,25 +29,59 @@ function parseHeaders(provider) {
   return headers;
 }
 
+function assertHttpUrl(rawUrl, label = 'Custom HTTP URL') {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:/i.test(trimmed)) {
+      throw new Error(`${label} must use http:// or https://.`);
+    }
+    throw new Error(`${label} is not a valid URL.`);
+  }
+  if (typeof URL === 'function') {
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error(`${label} is not a valid URL.`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`${label} must use http:// or https://.`);
+    }
+    return parsed.toString();
+  }
+  return trimmed;
+}
+
 export async function testCustomHttp(provider) {
-  if (!provider.baseUrl) {
+  if (!provider?.baseUrl) {
     return { ok: false, message: 'Enter a custom endpoint URL first.' };
   }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
-    const result = await synthesizeCustomHttp(provider, { voice: '', model: '', speed: 1.0 }, 'Hello.', undefined);
+    const result = await synthesizeCustomHttp(
+      provider,
+      { voice: '', model: '', speed: 1.0 },
+      'Hello.',
+      controller.signal
+    );
     if (result.audioBase64) {
       return { ok: true, message: `Custom endpoint returned ${result.mimeType} audio successfully.` };
     }
     return { ok: false, message: 'Endpoint responded without audio data.' };
   } catch (err) {
-    return { ok: false, message: `Custom HTTP error: ${err.message}` };
+    const msg = err?.name === 'AbortError' ? 'Timed out' : err?.message || String(err);
+    return { ok: false, message: `Custom HTTP error: ${msg}` };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 export async function synthesizeCustomHttp(provider, preset, text, signal) {
-  if (!provider.baseUrl) {
+  if (!provider?.baseUrl) {
     throw new Error('Custom HTTP provider is missing a URL.');
   }
+  assertHttpUrl(provider.baseUrl);
   const method = (provider.method || 'POST').toUpperCase();
   const headers = parseHeaders(provider);
   const template =
@@ -75,6 +109,7 @@ export async function synthesizeCustomHttp(provider, preset, text, signal) {
     fetchOptions.body = renderTemplate(template, vars);
   }
 
+  assertHttpUrl(url);
   const res = await fetch(url, fetchOptions);
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
@@ -98,7 +133,7 @@ export async function synthesizeCustomHttp(provider, preset, text, signal) {
     if (!audioUrl || typeof audioUrl !== 'string') {
       throw new Error(`Could not find audio URL at path "${provider.responsePath || 'audio_url'}"`);
     }
-    const resolvedUrl = new URL(audioUrl, provider.baseUrl).toString();
+    const resolvedUrl = assertHttpUrl(new URL(audioUrl, provider.baseUrl).toString(), 'Custom HTTP audio_url');
     const audioRes = await fetch(resolvedUrl, { method: 'GET', headers, signal });
     if (!audioRes.ok) throw new Error(`Failed fetching audio URL (${audioRes.status})`);
     const buffer = await audioRes.arrayBuffer();

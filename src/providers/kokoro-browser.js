@@ -145,6 +145,83 @@ async function checkVendorBundlePresent() {
   }
 }
 
+export async function ensureDirectKokoroModel({
+  modelId = 'onnx-community/Kokoro-82M-v1.0-ONNX',
+  requestedDevice = 'auto',
+  requestedDtype = 'q8',
+  onProgress = null,
+  importModule = null,
+} = {}) {
+  const { device, dtype } = resolveKokoroDeviceAndDtype(requestedDevice, requestedDtype);
+  const configKey = `${modelId}|${dtype}|${device}`;
+  const fallbackKey = `${modelId}|${requestedDtype || 'q8'}|wasm`;
+
+  if (directTts && (directConfigKey === configKey || directConfigKey === fallbackKey)) {
+    return directTts;
+  }
+
+  if (!directLoadingPromise) {
+    directLoadingPromise = (async () => {
+      const mod =
+        typeof importModule === 'function'
+          ? await importModule()
+          : await import(ext.runtime.getURL('vendor/kokoro/kokoro.mjs'));
+      const wasmDir =
+        typeof ext?.runtime?.getURL === 'function' ? ext.runtime.getURL('vendor/kokoro/') : '';
+      if (mod.env?.backends?.onnx?.wasm) {
+        mod.env.backends.onnx.wasm.wasmPaths = wasmDir;
+        if (!globalThis.crossOriginIsolated) {
+          mod.env.backends.onnx.wasm.numThreads = 1;
+        }
+      } else if (mod.env) {
+        mod.env.wasmPaths = wasmDir;
+      }
+
+      const loadInstance = (dev, dt) =>
+        mod.KokoroTTS.from_pretrained(modelId, {
+          dtype: dt,
+          device: dev,
+          progress_callback: (info) => {
+            if (onProgress && typeof info?.progress === 'number') {
+              onProgress({
+                status: info.status || 'downloading',
+                file: info.file || '',
+                progress: Math.round(info.progress),
+                device: `${dev}/${dt}`,
+              });
+            }
+          },
+        });
+
+      try {
+        directTts = await loadInstance(device, dtype);
+        directConfigKey = configKey;
+      } catch (err) {
+        if (device === 'webgpu') {
+          // Fall back cleanly from WebGPU fp32 to WASM q8 and remember the requested key
+          // so subsequent chunks reuse the loaded WASM session instead of reloading every chunk.
+          const fallbackDtype = requestedDtype || 'q8';
+          directTts = await loadInstance('wasm', fallbackDtype);
+          directConfigKey = configKey;
+        } else {
+          throw err;
+        }
+      }
+      return directTts;
+    })().finally(() => {
+      directLoadingPromise = null;
+    });
+  }
+
+  return directLoadingPromise;
+}
+
+export function resetDirectKokoroModelForTest() {
+  directTts = null;
+  directConfigKey = '';
+  directLoadingPromise = null;
+}
+
 /**
  * Direct in-context runner used on Firefox (where MV3 background pages support
  * WebAssembly, WebGPU, and dynamic module imports without needing chrome.offscreen).
@@ -172,63 +249,12 @@ async function synthesizeDirectInContext(
     }
 
     const modelId = preset.model || provider.modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX';
-    const { device, dtype } = resolveKokoroDeviceAndDtype(
-      provider.device || 'auto',
-      provider.dtype || 'q8'
-    );
-    const configKey = `${modelId}|${dtype}|${device}`;
-
-    if (!directTts || directConfigKey !== configKey) {
-      if (!directLoadingPromise) {
-        directLoadingPromise = (async () => {
-          const modUrl = ext.runtime.getURL('vendor/kokoro/kokoro.mjs');
-          const mod = await import(modUrl);
-          const wasmDir = ext.runtime.getURL('vendor/kokoro/');
-          if (mod.env?.backends?.onnx?.wasm) {
-            mod.env.backends.onnx.wasm.wasmPaths = wasmDir;
-            if (!globalThis.crossOriginIsolated) {
-              mod.env.backends.onnx.wasm.numThreads = 1;
-            }
-          } else if (mod.env) {
-            mod.env.wasmPaths = wasmDir;
-          }
-
-          const loadInstance = (dev, dt) =>
-            mod.KokoroTTS.from_pretrained(modelId, {
-              dtype: dt,
-              device: dev,
-              progress_callback: (info) => {
-                if (onProgress && typeof info?.progress === 'number') {
-                  onProgress({
-                    status: info.status || 'downloading',
-                    file: info.file || '',
-                    progress: Math.round(info.progress),
-                    device: `${dev}/${dt}`,
-                  });
-                }
-              },
-            });
-
-          try {
-            directTts = await loadInstance(device, dtype);
-            directConfigKey = configKey;
-          } catch (err) {
-            if (device === 'webgpu') {
-              // Fall back cleanly from WebGPU fp32 to WASM q8
-              const fallbackDtype = provider.dtype || 'q8';
-              directTts = await loadInstance('wasm', fallbackDtype);
-              directConfigKey = `${modelId}|${fallbackDtype}|wasm`;
-            } else {
-              throw err;
-            }
-          }
-          return directTts;
-        })().finally(() => {
-          directLoadingPromise = null;
-        });
-      }
-      await directLoadingPromise;
-    }
+    await ensureDirectKokoroModel({
+      modelId,
+      requestedDevice: provider.device || 'auto',
+      requestedDtype: provider.dtype || 'q8',
+      onProgress,
+    });
 
     if (isKokoroTokenSuperseded(clientId, token)) {
       return { cancelled: true };
@@ -322,7 +348,7 @@ export async function synthesizeKokoroBrowser(
   preset,
   text,
   onProgress,
-  { clientId = 'default', token = null } = {}
+  { clientId = 'default', token = null, tabId = null } = {}
 ) {
   recordKokoroToken(clientId, token);
   const bundled = await checkVendorBundlePresent();
@@ -359,6 +385,7 @@ export async function synthesizeKokoroBrowser(
               device: provider.device || 'auto',
               clientId,
               token,
+              tabId,
             },
           });
           if (res?.cancelled) {
