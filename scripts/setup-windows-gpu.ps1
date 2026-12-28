@@ -11,7 +11,8 @@ param(
   [switch]$SkipFfmpeg,
   [switch]$SkipGpuVenv,
   [switch]$SkipTests,
-  [switch]$CreateArtefactsDir
+  [switch]$CreateArtefactsDir,
+  [string]$PythonVersion = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,7 +24,69 @@ function Write-Step([string]$Msg) {
   Write-Host "`n==> $Msg" -ForegroundColor Cyan
 }
 
-function Find-RealPython {
+function Test-PyLauncherVersion([string]$Ver) {
+  $prevEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    & py "-$Ver" -c "import sys" 2>$null | Out-Null
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+}
+
+function Get-PyMinorVersion([string[]]$PyCmd) {
+  $exe = $PyCmd[0]
+  $prefix = @()
+  if ($PyCmd.Length -gt 1) {
+    $prefix = $PyCmd[1..($PyCmd.Length - 1)]
+  }
+  $prevEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    $out = & $exe @prefix -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $out) {
+      return ''
+    }
+    return ([string]($out | Select-Object -Last 1)).Trim()
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+}
+
+function Find-RealPython([string]$PreferredVersion = '') {
+  $PyLauncher = Get-Command py -ErrorAction SilentlyContinue
+  $HasPyLauncher = $PyLauncher -and ($PyLauncher.Source -notlike '*WindowsApps*')
+
+  if ($PreferredVersion) {
+    if ($HasPyLauncher -and (Test-PyLauncherVersion $PreferredVersion)) {
+      return @('py', "-$PreferredVersion")
+    }
+    throw "Requested Python version $PreferredVersion was not found via the 'py' launcher. Install it with: winget install -e --id Python.Python.$PreferredVersion"
+  }
+
+  $CompatibleVersions = @('3.12', '3.13', '3.11', '3.10', '3.14')
+  if ($HasPyLauncher) {
+    foreach ($ver in $CompatibleVersions) {
+      if (Test-PyLauncherVersion $ver) {
+        return @('py', "-$ver")
+      }
+    }
+  }
+
+  foreach ($tag in @('312', '313', '311', '310', '314')) {
+    $candidates = @()
+    if ($env:LocalAppData) {
+      $candidates += (Join-Path $env:LocalAppData "Programs\Python\Python$tag\python.exe")
+    }
+    $candidates += "C:\Python$tag\python.exe"
+    foreach ($exe in $candidates) {
+      if (Test-Path $exe) {
+        return @($exe)
+      }
+    }
+  }
+
   foreach ($candidate in @('py', 'python', 'python3')) {
     $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
     if (-not $cmd) { continue }
@@ -55,11 +118,12 @@ function Refresh-SessionPath {
 }
 
 Write-Step 'Checking base toolchain (Python, Node.js, Git)'
-$PyCmd = Find-RealPython
+$PyCmd = Find-RealPython $PythonVersion
 if (-not $PyCmd) {
   throw 'Python 3.10+ not found (ignoring WindowsApps Microsoft Store stub). Install Python 3.12 from https://www.python.org/ or winget install -e --id Python.Python.3.12'
 }
 Invoke-Py $PyCmd @('--version')
+Write-Host "Selected Python command: $($PyCmd -join ' ')" -ForegroundColor DarkGray
 
 $NodeCmd = Get-Command node -ErrorAction SilentlyContinue
 if ($NodeCmd) {
@@ -105,10 +169,22 @@ if (-not $SkipFfmpeg) {
 
 if (-not $SkipGpuVenv) {
   Write-Step 'Setting up isolated GPU transcription environment (.venv-gpu) with faster-whisper (no PyTorch required)'
-  if (-not (Test-Path (Join-Path $VenvDir 'Scripts\python.exe'))) {
+  $TargetPyVer = Get-PyMinorVersion $PyCmd
+  if (-not $TargetPyVer -or [version]$TargetPyVer -lt [version]'3.10' -or [version]$TargetPyVer -ge [version]'3.15') {
+    throw "faster-whisper depends on onnxruntime, which requires Python 3.10-3.14 (found: '$TargetPyVer'). Install Python 3.12 with 'winget install -e --id Python.Python.3.12' and re-run this script, or pass -SkipGpuVenv to skip Whisper setup."
+  }
+
+  $VenvPy = Join-Path $VenvDir 'Scripts\python.exe'
+  if (Test-Path $VenvPy) {
+    $ExistingVenvVer = Get-PyMinorVersion @($VenvPy)
+    if ($ExistingVenvVer -ne $TargetPyVer) {
+      Write-Host "Recreating .venv-gpu (existing Python '$ExistingVenvVer' != target Python '$TargetPyVer')..." -ForegroundColor Yellow
+      Remove-Item -Recurse -Force $VenvDir
+    }
+  }
+  if (-not (Test-Path $VenvPy)) {
     Invoke-Py $PyCmd @('-m', 'venv', $VenvDir)
   }
-  $VenvPy = Join-Path $VenvDir 'Scripts\python.exe'
   & $VenvPy -m pip install --upgrade pip
   if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed inside .venv-gpu' }
 
