@@ -99,28 +99,64 @@ export function queryTabs(queryInfo) {
 export function requestHostPermission(url) {
   try {
     const parsed = new URL(url);
-    const origin = `${parsed.protocol}//${parsed.host}/*`;
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return Promise.resolve(false);
+    }
+    const hostname = parsed.hostname;
+    const origin = `${parsed.protocol}//${hostname}/*`;
     // Localhost & built-in hosts are already granted in manifest.
     if (
-      parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1' ||
-      parsed.hostname === '[::1]' ||
-      parsed.hostname === 'api.openai.com' ||
-      parsed.hostname === 'api.elevenlabs.io'
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '[::1]' ||
+      hostname === '::1' ||
+      hostname === 'api.openai.com' ||
+      hostname === 'api.elevenlabs.io'
     ) {
       return Promise.resolve(true);
     }
-    if (!ext.permissions?.request) return Promise.resolve(true);
+    if (!ext?.permissions?.request) return Promise.resolve(true);
+
+    const isBrowserPromiseApi = typeof globalThis.browser !== 'undefined' && ext === globalThis.browser;
+    const checkContains = () => {
+      if (typeof ext.permissions?.contains !== 'function') return Promise.resolve(false);
+      return new Promise((resolve) => {
+        try {
+          const maybe = isBrowserPromiseApi
+            ? ext.permissions.contains({ origins: [origin] })
+            : ext.permissions.contains({ origins: [origin] }, (has) => {
+                void ext.runtime?.lastError;
+                resolve(Boolean(has));
+              });
+          if (maybe && typeof maybe.then === 'function') {
+            maybe.then((has) => resolve(Boolean(has)), () => resolve(false));
+          } else if (isBrowserPromiseApi) {
+            resolve(Boolean(maybe));
+          }
+        } catch {
+          resolve(false);
+        }
+      });
+    };
+
     return new Promise((resolve) => {
       try {
-        const maybePromise = ext.permissions.request({ origins: [origin] }, (granted) => {
-          resolve(Boolean(granted));
-        });
+        const maybePromise = isBrowserPromiseApi
+          ? ext.permissions.request({ origins: [origin] })
+          : ext.permissions.request({ origins: [origin] }, (granted) => {
+              void ext.runtime?.lastError;
+              resolve(Boolean(granted));
+            });
         if (maybePromise && typeof maybePromise.then === 'function') {
-          maybePromise.then((granted) => resolve(Boolean(granted)), () => resolve(false));
+          maybePromise.then(
+            (granted) => resolve(Boolean(granted)),
+            () => checkContains().then(resolve)
+          );
+        } else if (isBrowserPromiseApi) {
+          resolve(Boolean(maybePromise));
         }
       } catch {
-        resolve(false);
+        checkContains().then(resolve);
       }
     });
   } catch {

@@ -26,13 +26,19 @@ const PAGE_PRESET_PREFIX = 'voxbridge-page-preset:';
 let rebuildMenuQueue = Promise.resolve();
 
 function createMenuItem(props) {
+  if (!ext?.contextMenus || typeof ext.contextMenus.create !== 'function') {
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     try {
-      ext.contextMenus.create(props, () => {
+      const maybe = ext.contextMenus.create(props, () => {
         // Ignore duplicate/transient menu creation errors
         void ext.runtime?.lastError;
         resolve();
       });
+      if (maybe && typeof maybe.then === 'function') {
+        maybe.then(resolve, resolve);
+      }
     } catch {
       resolve();
     }
@@ -40,6 +46,9 @@ function createMenuItem(props) {
 }
 
 function removeAllMenus() {
+  if (!ext?.contextMenus || typeof ext.contextMenus.removeAll !== 'function') {
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     try {
       const maybe = ext.contextMenus.removeAll(() => {
@@ -56,6 +65,9 @@ function removeAllMenus() {
 }
 
 async function rebuildContextMenus() {
+  if (!ext?.contextMenus || typeof ext.contextMenus.create !== 'function') {
+    return;
+  }
   rebuildMenuQueue = rebuildMenuQueue.then(async () => {
     const config = await loadConfig();
     const { preset: defaultPreset } = resolvePresetAndProvider(config, config.defaultPresetId);
@@ -212,77 +224,79 @@ async function dispatchReadToTab(tabId, { mode, presetId, selectionText }) {
 }
 
 // Lifecycle hooks
-ext.runtime.onInstalled.addListener(() => {
+ext?.runtime?.onInstalled?.addListener(() => {
   rebuildContextMenus().catch(console.error);
 });
 
-ext.runtime.onStartup?.addListener(() => {
+ext?.runtime?.onStartup?.addListener(() => {
   rebuildContextMenus().catch(console.error);
 });
 
-ext.storage.onChanged.addListener((changes, area) => {
+ext?.storage?.onChanged?.addListener((changes, area) => {
   if (area === 'local' && changes[STORAGE_KEY]) {
     rebuildContextMenus().catch(console.error);
   }
 });
 
-// Context menu click handler
-ext.contextMenus.onClicked.addListener((info, tab) => {
-  if (!tab || typeof tab.id !== 'number') return;
+// Context menu click handler (desktop browsers; unavailable on Firefox for Android)
+if (ext?.contextMenus?.onClicked) {
+  ext.contextMenus.onClicked.addListener((info, tab) => {
+    if (!tab || typeof tab.id !== 'number') return;
 
-  const menuId = String(info.menuItemId || '');
-  if (menuId === MENU_OPTIONS) {
-    ext.runtime.openOptionsPage();
-    return;
-  }
+    const menuId = String(info.menuItemId || '');
+    if (menuId === MENU_OPTIONS) {
+      ext.runtime.openOptionsPage();
+      return;
+    }
 
-  if (menuId === MENU_STOP) {
-    sendToTabWithInjection(tab.id, { type: MSG.STOP_READING }).catch(() => {});
-    return;
-  }
+    if (menuId === MENU_STOP) {
+      sendToTabWithInjection(tab.id, { type: MSG.STOP_READING }).catch(() => {});
+      return;
+    }
 
-  if (menuId === MENU_READ_SELECTION) {
-    dispatchReadToTab(tab.id, {
-      mode: 'selection',
-      selectionText: info.selectionText || '',
-    }).catch(console.error);
-    return;
-  }
+    if (menuId === MENU_READ_SELECTION) {
+      dispatchReadToTab(tab.id, {
+        mode: 'selection',
+        selectionText: info.selectionText || '',
+      }).catch(console.error);
+      return;
+    }
 
-  if (menuId.startsWith(SEL_PRESET_PREFIX)) {
-    const presetId = menuId.slice(SEL_PRESET_PREFIX.length);
-    dispatchReadToTab(tab.id, {
-      mode: 'selection',
-      presetId,
-      selectionText: info.selectionText || '',
-    }).catch(console.error);
-    return;
-  }
+    if (menuId.startsWith(SEL_PRESET_PREFIX)) {
+      const presetId = menuId.slice(SEL_PRESET_PREFIX.length);
+      dispatchReadToTab(tab.id, {
+        mode: 'selection',
+        presetId,
+        selectionText: info.selectionText || '',
+      }).catch(console.error);
+      return;
+    }
 
-  if (menuId === MENU_READ_SECTION) {
-    dispatchReadToTab(tab.id, { mode: 'section' }).catch(console.error);
-    return;
-  }
+    if (menuId === MENU_READ_SECTION) {
+      dispatchReadToTab(tab.id, { mode: 'section' }).catch(console.error);
+      return;
+    }
 
-  if (menuId.startsWith(SECTION_PRESET_PREFIX)) {
-    const presetId = menuId.slice(SECTION_PRESET_PREFIX.length);
-    dispatchReadToTab(tab.id, { mode: 'section', presetId }).catch(console.error);
-    return;
-  }
+    if (menuId.startsWith(SECTION_PRESET_PREFIX)) {
+      const presetId = menuId.slice(SECTION_PRESET_PREFIX.length);
+      dispatchReadToTab(tab.id, { mode: 'section', presetId }).catch(console.error);
+      return;
+    }
 
-  if (menuId === MENU_READ_PAGE) {
-    dispatchReadToTab(tab.id, { mode: 'page' }).catch(console.error);
-    return;
-  }
+    if (menuId === MENU_READ_PAGE) {
+      dispatchReadToTab(tab.id, { mode: 'page' }).catch(console.error);
+      return;
+    }
 
-  if (menuId.startsWith(PAGE_PRESET_PREFIX)) {
-    const presetId = menuId.slice(PAGE_PRESET_PREFIX.length);
-    dispatchReadToTab(tab.id, { mode: 'page', presetId }).catch(console.error);
-  }
-});
+    if (menuId.startsWith(PAGE_PRESET_PREFIX)) {
+      const presetId = menuId.slice(PAGE_PRESET_PREFIX.length);
+      dispatchReadToTab(tab.id, { mode: 'page', presetId }).catch(console.error);
+    }
+  });
+}
 
 // Runtime message broker (proxies localhost / cloud fetches so content scripts never hit CORS or Mixed Content)
-ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
+ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
   if (!message || !message.type) return false;
   // Ignore messages explicitly targeted to the offscreen document
   if (message.target === 'offscreen') return false;

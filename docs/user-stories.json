@@ -130,6 +130,16 @@
       "statusLabel": "Fix Built (218/218 Tests) · Needs Live Test",
       "relatedFiles": ["src/shared/constants.js", "src/shared/storage.js", "src/shared/text-processing.js", "src/content/readability.js", "src/options/options.html", "src/options/options.js", "scripts/test.py"],
       "acceptance": "Built in 8491b55: Options page adds Clean Prose / Social & Comments / Full Accessibility cards + collapsible granular toggles (emojis, hashtags, social metrics/Shorts chrome, captions, URLs, UI controls) wired live into readability.js and text-processing.js. Ready for live test."
+    },
+    {
+      "id": "US-14",
+      "title": "Android Firefox mobile support, MediaSession lock-screen controls & touch UX",
+      "story": "As a mobile listener using Firefox for Android (including with a Tailscale/LAN TTS server), I want VoxBridge to install cleanly without desktop contextMenus crashes, expose lock-screen/headphone MediaSession controls, and offer smooth touch dragging and narrow-viewport layouts.",
+      "source": "Provided (US-14 Android Firefox feature request)",
+      "status": "verify",
+      "statusLabel": "Fix Built · Needs Live Android Test",
+      "relatedFiles": ["scripts/build.py", "src/background/index.js", "src/shared/browser-api.js", "src/options/options.js", "src/content/audio-queue.js", "src/content/player-ui.js", "src/popup/popup.css", "scripts/test.py"],
+      "acceptance": "Firefox manifest declares gecko_android >= 120.0; background script guards missing contextMenus; Tailscale/LAN optional host permission requests strip ports and handle Promise-only browser.permissions; AudioQueue syncs MediaSession metadata/playbackState/handlers and clears on stop/route-change; FloatingPlayerUI supports touch-action dragging, width-aware drag clamping, @media (max-width: 480px) layout, touch-safe Section Switcher chips, and full-width mobile popup sheet."
     }
   ]
 }
