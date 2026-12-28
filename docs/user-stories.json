@@ -17,9 +17,9 @@
       "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back unnecessarily, crashing on prefetch overlap, or stalling for 30-48s when I skip rapidly with Next/Prev.",
       "source": "Provided (DR-001–DR-009)",
       "status": "verify",
-      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
-      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "src/background/index.js", "scripts/test.py"],
-      "acceptance": "Commit 67c65fe adds 150ms skip debounce + MSG.KOKORO_CANCEL per-tab token superseding so skipped chunks drop in 0ms; Chrome keep-alive + ONNX serialization also active. Ready for live rapid-skip (DR-009) and Chrome (DR-004) re-test."
+      "statusLabel": "Fix Built · Needs Live Test",
+      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "src/background/index.js", "src/providers/index.js", "scripts/test.py"],
+      "acceptance": "Includes 150ms skip debounce, Kokoro + HTTP AbortController cancellation & timeouts, stale-prefetch eviction on jump/pause, WebGPU-to-WASM fallback model cache persistence, targeted tab progress routing, and Chrome/Firefox keep-alive + ONNX serialization. Ready for live rapid-skip (DR-009) and Chrome (DR-004) re-test."
     },
     {
       "id": "US-03",
@@ -27,7 +27,7 @@
       "story": "As a user reading Google Search results with Read Whole Page, I want the Google Search AI Overview / AI selection block to be captured completely—including clickable entity names—without breaking standard web articles.",
       "source": "Provided (DR-005–DR-008)",
       "status": "verify",
-      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/content/readability.js", "src/content/highlighter.js", "scripts/test.py"],
       "acceptance": "Commit 67c65fe adds isExcludedRoleButton() to preserve inline entity links ('David Baszucki', 'Erik Cassel') while skipping UI controls, inline YouTube cards, and right-hand citation rails. Ready for live re-test on Firefox, Chrome & AI Mode."
     },
@@ -38,8 +38,8 @@
       "source": "Inferred from codebase",
       "status": "done",
       "statusLabel": "Done",
-      "relatedFiles": ["src/providers/index.js", "src/options/options.js", "src/shared/storage.js"],
-      "acceptance": "All 6 provider adapters, preset profiles, and local/cloud proxy routing work via Background Script."
+      "relatedFiles": ["src/providers/index.js", "src/options/options.js", "src/shared/storage.js", "src/background/index.js"],
+      "acceptance": "All 6 provider adapters, preset profiles, and local/cloud proxy routing work via Background Script with extension-page sender validation, content-script API-key redaction, and HTTP synthesis AbortController timeouts."
     },
     {
       "id": "US-05",
@@ -47,7 +47,7 @@
       "story": "As a listener, I want to pause, skip, change speed (up to 2x without clipping starting syllables) or chunking flow, see a clickable transcript, and watch spoken sentences highlight without breaking the host page.",
       "source": "Inferred from codebase + DR-007 feedback",
       "status": "verify",
-      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/content/highlighter.js", "src/shared/text-processing.js"],
       "acceptance": "Commit 67c65fe clamps Kokoro internal speed + adds leading silence padding and applies remaining speed via pitch-preserved playbackRate. Ready for live 2x listening check."
     },
@@ -67,7 +67,7 @@
       "story": "As a listener using Read Whole Page or Read Selection, I want clean body prose without Wikipedia captions/External Links, Google citation/YouTube cards, 4chan omitted-reply banners, punctuation-only chunks (>>), or 19-digit URLs spelled out.",
       "source": "Provided (DR-003, DR-007, DR-008, DR-009)",
       "status": "verify",
-      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/content/readability.js", "src/shared/text-processing.js", "scripts/test.py"],
       "acceptance": "Commit 67c65fe adds structural YouTube card filtering, Wikipedia end-matter cutoff (See also/External links), 4chan .summary stripping, URL masking + 'link to <host>' formatting, >>-chunk filtering, and Unicode minus/vs./~ normalization. Ready for live check."
     },
@@ -77,7 +77,7 @@
       "story": "As a listener controlling playback at 1x–2x speed, I want Play/Pause to pause/cancel immediately even while Synthesizing, jumping while paused not to flash Synthesizing, and highlights to cover the full sentence including leading bold/link markup.",
       "source": "Provided (DR-005, DR-006, DR-007, DR-008)",
       "status": "verify",
-      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/content/highlighter.js", "scripts/test.py"],
       "acceptance": "Commit 67c65fe enables Pause during loading, silent paused transcript jumps, and normalized alphanumeric projection + fixed range offsets in PageHighlighter. Ready for live check."
     },
@@ -87,7 +87,7 @@
       "story": "As a reader browsing across the web, I want VoxBridge to reliably extract and read major site families—search engines (Google, Bing, DuckDuckGo, Yahoo), wikis (Wikipedia/MediaWiki, Fandom), forums (Reddit, 4chan), long-form reading (AO3, news), and offline browser PDFs—verified by an automated fixture matrix.",
       "source": "Provided (architecture chat & DR-007 Discord discussion)",
       "status": "in_progress",
-      "statusLabel": "Phase 1 Done (16 Site Fixtures · 113/113 Tests)",
+      "statusLabel": "Phase 1 Done (16 Site Fixtures)",
       "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
       "acceptance": "Phase 1 complete: 16 automated DOM fixtures across all 5 site families (Google, Bing, DDG, Yahoo, Wikipedia, Fandom, Docusaurus, Sphinx, New/Old Reddit, 4chan, HN, AO3, Substack, Medium, PDF.js) pass in scripts/test.py. Remaining: Phase 2 (Chrome PDF strategy) & Phase 3 (live smoke checks)."
     },
@@ -97,7 +97,7 @@
       "story": "As a user running Read Whole Page on a 4chan board index page (non-catalog, non-single-thread view), I want VoxBridge to read across all displayed threads on the page (without omitted-reply banners) rather than stopping at the end of the first thread.",
       "source": "Provided (live smoke test & DR-009)",
       "status": "verify",
-      "statusLabel": "Fix Built (173/173 Tests) · Needs Live Test",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
       "acceptance": "Commit 67c65fe selects .board when multiple .thread blocks exist inside form#delform and strips .summary banners. Covered by automated fixture; ready for live 4chan /a/ re-test."
     },
@@ -107,7 +107,7 @@
       "story": "As a user browsing dynamic Single-Page Apps like YouTube Shorts, I want VoxBridge to detect route/page changes so stale chunks from a previous video don't persist in the HUD, and I want a dedicated Stop button on the player to reset playback cleanly without closing the HUD.",
       "source": "Provided (DR-010 live test & spoken feedback)",
       "status": "verify",
-      "statusLabel": "Fix Built (218/218 Tests) · Needs Live Test",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/content/content.js", "src/content/audio-queue.js", "src/content/player-ui.js", "scripts/test.py"],
       "acceptance": "Built in 8491b55: SpaRouteWatcher monitors popstate/hashchange/yt-navigate-finish/500ms URL poll, invalidates stale queues into 'Page changed' state with 1-click Refresh banner, and HUD adds a dedicated Stop button distinct from Close. Ready for live YouTube Shorts test."
     },
@@ -117,7 +117,7 @@
       "story": "As a user right-clicking a specific region of a page (like YouTube Shorts' Comments drawer div#anchored-panel or a sidebar), I want a 'Read This Section' menu option plus an in-player Section Indicator and sibling Section Switcher that highlights each DOM region on hover.",
       "source": "Provided (DR-010 spoken feedback)",
       "status": "verify",
-      "statusLabel": "Fix Built (218/218 Tests) · Needs Live Test",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/background/index.js", "src/content/content.js", "src/content/readability.js", "src/content/player-ui.js", "scripts/test.py"],
       "acceptance": "Built in 8491b55 (+ NodeList guard fix): right-click menu offers 'Read This Section' & preset submenu targeting the clicked container; HUD displays active section label + clickable sibling chips with live DOM hover overlay. Ready for live test."
     },
@@ -127,7 +127,7 @@
       "story": "As a user with either multitasking or accessibility needs, I want simple one-click reading verbosity presets (backed by expandable advanced toggles for emojis, hashtags, counts/dates, figure captions, YouTube Shorts chrome, and UI labels) exposed cleanly without clutter or performance loss.",
       "source": "Provided (DR-010 spoken feedback)",
       "status": "verify",
-      "statusLabel": "Fix Built (218/218 Tests) · Needs Live Test",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/shared/constants.js", "src/shared/storage.js", "src/shared/text-processing.js", "src/content/readability.js", "src/options/options.html", "src/options/options.js", "scripts/test.py"],
       "acceptance": "Built in 8491b55: Options page adds Clean Prose / Social & Comments / Full Accessibility cards + collapsible granular toggles (emojis, hashtags, social metrics/Shorts chrome, captions, URLs, UI controls) wired live into readability.js and text-processing.js. Ready for live test."
     },

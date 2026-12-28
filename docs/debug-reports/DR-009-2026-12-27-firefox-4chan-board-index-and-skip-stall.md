@@ -5,7 +5,7 @@ source_recording: "Screen Recording 2026-12-27 at 12.27.57 am.mov"
 browser: "Firefox"
 page_tested: "https://boards.4chan.org/a/"
 commit: "edb9338"
-status: "open"
+status: "fixed"
 stories: ["US-01", "US-02", "US-07", "US-08", "US-09", "US-10"]
 summary: "Post-edb9338 Firefox live test on 4chan /a/ board index stripped Thread 1 metadata cleanly but stopped after the first thread (10/10 chunks), read omitted-reply chrome, and hit a 32-48s Synthesizing stall after rapid Next skips on Read Selection."
 ---

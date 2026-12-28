@@ -1,4 +1,4 @@
-import { PROVIDER_TYPES } from '../shared/constants.js';
+import { PROVIDER_TYPES, HTTP_SYNTHESIS_TIMEOUT_MS } from '../shared/constants.js';
 import { testVoicebox, listVoiceboxVoices, synthesizeVoicebox, handoffVoiceboxSpeak } from './voicebox.js';
 import { testOpenAICompat, listOpenAICompatVoices, synthesizeOpenAICompat } from './openai-compat.js';
 import { testElevenLabs, listElevenLabsVoices, synthesizeElevenLabs } from './elevenlabs.js';
@@ -10,7 +10,124 @@ import {
   cancelKokoroRequests,
 } from './kokoro-browser.js';
 
+// Track in-flight HTTP synthesis AbortControllers per clientId so pause/skip/stop
+// aborts pending cloud/local requests immediately instead of leaving them running.
+const activeHttpControllersByClient = new Map();
+const latestHttpTokenByClient = new Map();
+
+function recordHttpToken(clientId = 'default', token = null) {
+  if (typeof token !== 'number' || !Number.isFinite(token)) return;
+  const key = clientId || 'default';
+  const prev = latestHttpTokenByClient.get(key) ?? -Infinity;
+  if (token > prev) {
+    latestHttpTokenByClient.set(key, token);
+  }
+}
+
+function isHttpTokenSuperseded(clientId = 'default', token = null) {
+  if (typeof token !== 'number' || !Number.isFinite(token)) return false;
+  const key = clientId || 'default';
+  const latest = latestHttpTokenByClient.get(key);
+  return typeof latest === 'number' && token < latest;
+}
+
+export function cancelHttpRequests(clientId = 'default', minToken = null) {
+  const key = clientId || 'default';
+  const prev = latestHttpTokenByClient.get(key) ?? 0;
+  const nextToken =
+    typeof minToken === 'number' && Number.isFinite(minToken)
+      ? Math.max(prev, minToken)
+      : prev + 1;
+  latestHttpTokenByClient.set(key, nextToken);
+
+  const jobs = activeHttpControllersByClient.get(key);
+  if (jobs) {
+    for (const job of Array.from(jobs)) {
+      if (typeof job.token !== 'number' || job.token < nextToken) {
+        job.cancelled = true;
+        job.controller.abort();
+        jobs.delete(job);
+      }
+    }
+    if (jobs.size === 0) {
+      activeHttpControllersByClient.delete(key);
+    }
+  }
+  return nextToken;
+}
+
+async function runHttpSynthesis(
+  fn,
+  { signal: externalSignal, clientId = 'default', token = null, timeoutMs = HTTP_SYNTHESIS_TIMEOUT_MS } = {}
+) {
+  const key = clientId || 'default';
+  recordHttpToken(key, token);
+  if (isHttpTokenSuperseded(key, token)) {
+    return { cancelled: true };
+  }
+
+  const controller = new AbortController();
+  const job = { controller, token, cancelled: false, timedOut: false };
+  let jobs = activeHttpControllersByClient.get(key);
+  if (!jobs) {
+    jobs = new Set();
+    activeHttpControllersByClient.set(key, jobs);
+  }
+  jobs.add(job);
+
+  const onExternalAbort = () => {
+    job.cancelled = true;
+    controller.abort();
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          job.timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    const res = await fn(controller.signal);
+    if (job.cancelled || isHttpTokenSuperseded(key, token)) {
+      return { cancelled: true };
+    }
+    return res;
+  } catch (err) {
+    if (job.cancelled || isHttpTokenSuperseded(key, token)) {
+      return { cancelled: true };
+    }
+    if (job.timedOut || err?.name === 'AbortError') {
+      throw new Error(`TTS server request timed out after ${Math.round(timeoutMs / 1000)}s.`);
+    }
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener?.('abort', onExternalAbort);
+    }
+    const currentJobs = activeHttpControllersByClient.get(key);
+    if (currentJobs) {
+      currentJobs.delete(job);
+      if (currentJobs.size === 0) {
+        activeHttpControllersByClient.delete(key);
+      }
+    }
+  }
+}
+
 export async function testProviderConnection(provider) {
+  if (!provider || typeof provider !== 'object') {
+    return { ok: false, message: 'No provider configuration supplied.' };
+  }
   switch (provider.type) {
     case PROVIDER_TYPES.VOICEBOX:
       return testVoicebox(provider);
@@ -30,6 +147,7 @@ export async function testProviderConnection(provider) {
 }
 
 export async function listProviderVoices(provider) {
+  if (!provider || typeof provider !== 'object') return [];
   switch (provider.type) {
     case PROVIDER_TYPES.VOICEBOX:
       return listVoiceboxVoices(provider);
@@ -50,19 +168,20 @@ export async function synthesizeWithProvider(
   provider,
   preset,
   text,
-  { signal, onProgress, clientId, token } = {}
+  { signal, onProgress, clientId, token, tabId, timeoutMs } = {}
 ) {
+  const httpOpts = { signal, clientId, token, timeoutMs };
   switch (provider.type) {
     case PROVIDER_TYPES.VOICEBOX:
-      return synthesizeVoicebox(provider, preset, text, signal);
+      return runHttpSynthesis((sig) => synthesizeVoicebox(provider, preset, text, sig), httpOpts);
     case PROVIDER_TYPES.OPENAI_COMPAT:
-      return synthesizeOpenAICompat(provider, preset, text, signal);
+      return runHttpSynthesis((sig) => synthesizeOpenAICompat(provider, preset, text, sig), httpOpts);
     case PROVIDER_TYPES.ELEVENLABS:
-      return synthesizeElevenLabs(provider, preset, text, signal);
+      return runHttpSynthesis((sig) => synthesizeElevenLabs(provider, preset, text, sig), httpOpts);
     case PROVIDER_TYPES.CUSTOM_HTTP:
-      return synthesizeCustomHttp(provider, preset, text, signal);
+      return runHttpSynthesis((sig) => synthesizeCustomHttp(provider, preset, text, sig), httpOpts);
     case PROVIDER_TYPES.KOKORO_BROWSER:
-      return synthesizeKokoroBrowser(provider, preset, text, onProgress, { clientId, token });
+      return synthesizeKokoroBrowser(provider, preset, text, onProgress, { clientId, token, tabId });
     case PROVIDER_TYPES.WEB_SPEECH:
       return { useWebSpeech: true };
     default:
@@ -71,6 +190,7 @@ export async function synthesizeWithProvider(
 }
 
 export function cancelProviderSynthesis(clientId, token) {
+  cancelHttpRequests(clientId, token);
   return cancelKokoroRequests(clientId, token);
 }
 

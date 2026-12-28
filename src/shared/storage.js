@@ -6,6 +6,45 @@ import {
   createDefaultConfig,
 } from './constants.js';
 
+const ALLOWED_PROVIDER_TYPES = new Set([
+  'voicebox',
+  'openai_compat',
+  'elevenlabs',
+  'custom_http',
+  'kokoro_browser',
+  'web_speech',
+]);
+
+function sanitizeProviderUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return trimmed;
+  } catch {
+    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+  }
+}
+
+function sanitizeProviders(list, fallback) {
+  if (!Array.isArray(list) || list.length === 0) return fallback;
+  const cleaned = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const type = ALLOWED_PROVIDER_TYPES.has(item.type) ? item.type : 'openai_compat';
+    const copy = { ...item, type };
+    if ('baseUrl' in copy) {
+      copy.baseUrl = sanitizeProviderUrl(copy.baseUrl);
+    }
+    cleaned.push(copy);
+  }
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
 function mergeConfig(stored) {
   const defaults = createDefaultConfig();
   if (!stored || typeof stored !== 'object') {
@@ -33,12 +72,28 @@ function mergeConfig(stored) {
         ...storedFilters,
       },
     },
-    providers: Array.isArray(stored.providers) && stored.providers.length > 0
-      ? stored.providers
-      : defaults.providers,
+    providers: sanitizeProviders(stored.providers, defaults.providers),
     presets: Array.isArray(stored.presets) && stored.presets.length > 0
       ? stored.presets
       : defaults.presets,
+  };
+}
+
+export function redactConfigForContentScript(config) {
+  if (!config || typeof config !== 'object') return config;
+  return {
+    ...config,
+    providers: Array.isArray(config.providers)
+      ? config.providers.map((prov) => ({
+          id: prov.id,
+          name: prov.name,
+          type: prov.type,
+          defaultModel: prov.defaultModel || '',
+          modelId: prov.modelId || '',
+          device: prov.device || '',
+          dtype: prov.dtype || '',
+        }))
+      : [],
   };
 }
 

@@ -127,6 +127,7 @@ export const MSG = {
 export const KOKORO_MIN_GEN_SPEED = 0.85;
 export const KOKORO_MAX_GEN_SPEED = 1.25;
 export const KOKORO_LEADING_SILENCE_MS = 40;
+export const HTTP_SYNTHESIS_TIMEOUT_MS = 45000;
 
 export function clampKokoroSpeed(requestedSpeed = 1.0) {
   const numeric = Number(requestedSpeed);

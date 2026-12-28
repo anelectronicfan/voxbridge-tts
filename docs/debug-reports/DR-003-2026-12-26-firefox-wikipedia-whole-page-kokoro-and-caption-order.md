@@ -5,8 +5,8 @@ source_recording: "Screen Recording 2026-12-26 at 6.31.53 pm.mov"
 browser: "Firefox"
 page_tested: "https://en.wikipedia.org/wiki/Causal_loop_diagram"
 commit: "pre-5b836e0"
-status: "open"
-stories: ["US-02", "US-05"]
+status: "fixed"
+stories: ["US-02", "US-05", "US-07"]
 summary: "Firefox Whole-Page playback stayed on clean Kokoro-82M AI audio with zero fallback, but started on the sidebar figure caption before the article lead and read citation markers aloud."
 ---
 

@@ -5,7 +5,7 @@ source_recording: "Screen Recording 2026-12-27 at 12.19.25 am.mov"
 browser: "Firefox"
 page_tested: "https://en.wikipedia.org/wiki/Causal_loop_diagram + https://www.google.com/search?q=history+of+roblox"
 commit: "edb9338"
-status: "open"
+status: "fixed"
 stories: ["US-02", "US-03", "US-07", "US-08", "US-09"]
 summary: "Post-edb9338 Firefox live check verified Wikipedia caption skipping and Google citation-rail removal, but uncovered a critical regression stripping inline entity links ('David Baszucki', 'Erik Cassel') in Google AI Overview plus lingering inline YouTube card & Wikipedia External Links noise."
 ---
