@@ -19,7 +19,7 @@
       "status": "in_progress",
       "statusLabel": "Open - Kokoro distortion at 1x",
       "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "src/background/index.js", "src/providers/index.js", "scripts/test.py"],
-      "acceptance": "Includes 150ms skip debounce, Kokoro + HTTP AbortController cancellation & timeouts, stale-prefetch eviction on jump/pause, WebGPU-to-WASM fallback model cache persistence, targeted tab progress routing, and Chrome/Firefox keep-alive + ONNX serialization. Ready for live rapid-skip (DR-009) and Chrome (DR-004) re-test. Replay DR-014 cards 56 and 80 with fresh synthesis. Check intelligibility across later cards and replay a previously cached card separately. Persistent failure remains unconfirmed."
+      "acceptance": "Includes 150ms skip debounce, Kokoro + HTTP AbortController cancellation & timeouts, stale-prefetch eviction on jump/pause, WebGPU-to-WASM fallback model cache persistence, targeted tab progress routing, and Chrome/Firefox keep-alive + ONNX serialization. Ready for live rapid-skip (DR-009) and Chrome (DR-004) re-test. Replay DR-014 cards 56 and 80 with fresh synthesis. Check intelligibility across later cards and replay a previously cached card separately. Persistent failure remains unconfirmed. DR-015 also reproduces distortion on card 2/66 of the GitHub README at 1x. Include this short case in the listening check."
     },
     {
       "id": "US-03",
@@ -39,7 +39,7 @@
       "status": "verify",
       "statusLabel": "Verify local Voicebox after origin rejection",
       "relatedFiles": ["src/providers/index.js", "src/options/options.js", "src/shared/storage.js", "src/background/index.js"],
-      "acceptance": "All 6 provider adapters, preset profiles, and local/cloud proxy routing work via Background Script with extension-page sender validation, content-script API-key redaction, and HTTP synthesis AbortController timeouts. DR-014 shows Voicebox HTTP 403 and audible Browser Voice fallback. Verify a permitted Firefox origin produces the selected local voice and a rejected origin gives a clear notice and usable fallback."
+      "acceptance": "All 6 provider adapters, preset profiles, and local/cloud proxy routing work via Background Script with extension-page sender validation, content-script API-key redaction, and HTTP synthesis AbortController timeouts. DR-014 shows Voicebox HTTP 403 and audible Browser Voice fallback. Verify a permitted Firefox origin produces the selected local voice and a rejected origin gives a clear notice and usable fallback. DR-015: Verify the model actually served for both the default and flirt presets. Both attempts fell back after origin rejection."
     },
     {
       "id": "US-05",
@@ -189,7 +189,7 @@
       "status": "planned",
       "statusLabel": "Exploration Flag - Not Enabled",
       "relatedFiles": ["docs/user-stories.json", "C:\\Users\\yufan\\.codex\\config.toml"],
-      "acceptance": "Produce a short use-case assessment covering possible NVIDIA App control, capture/debugging, performance/driver inspection, and automation benefits; document required permissions and limits; make no MCP configuration change unless a later explicit approval is given."
+      "acceptance": "Produce a short use-case assessment covering possible NVIDIA App control, capture/debugging, performance/driver inspection, and automation benefits; document required permissions and limits; make no MCP configuration change unless a later explicit approval is given. DR-016 confirms saved replay captures changing overlay metrics and the pointer. Live access remains unverified."
     },
     {
       "id": "US-20",
