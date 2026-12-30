@@ -126,7 +126,29 @@ def strip_esm_syntax(code: str) -> str:
         code,
         flags=re.MULTILINE,
     )
-    return code.strip()
+    stripped = code.strip()
+
+    # Guard against unsupported ESM forms (side-effect imports, dynamic import(), export default, export { ... }, export *)
+    leftover = re.search(
+        r"^\s*(?:import\s+['\"]|import\s*\(|export\s+default\b|export\s*\{|export\s*\*)",
+        stripped,
+        flags=re.MULTILINE,
+    )
+    if leftover:
+        raise ValueError(f"Unsupported ES module syntax survived strip_esm_syntax: {leftover.group(0).strip()!r}")
+    return stripped
+
+
+def extract_top_level_declarations(code: str) -> list[str]:
+    """Return top-level (column-0) function, class, const, let, and var identifiers."""
+    names = []
+    pattern = re.compile(
+        r"^(?:async\s+function|function|class|const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b",
+        flags=re.MULTILINE,
+    )
+    for m in pattern.finditer(code):
+        names.append(m.group(1))
+    return names
 
 
 def build_content_bundle() -> str:
@@ -135,11 +157,26 @@ def build_content_bundle() -> str:
         "(() => {",
         "  'use strict';",
     ]
+    seen_decls: dict[str, Path] = {}
+    collisions: list[str] = []
+
     for file_path in CONTENT_BUNDLE_ORDER:
         rel = file_path.relative_to(ROOT)
         body = strip_esm_syntax(file_path.read_text(encoding="utf-8"))
+        for ident in extract_top_level_declarations(body):
+            if ident in seen_decls:
+                collisions.append(f"{ident!r} declared in both {seen_decls[ident]} and {rel}")
+            else:
+                seen_decls[ident] = rel
         parts.append(f"\n  // ===== {rel} =====")
         parts.append(body)
+
+    if collisions:
+        raise ValueError(
+            "Duplicate top-level declarations in content.bundle.js would silently shadow each other:\n  - "
+            + "\n  - ".join(collisions)
+        )
+
     parts.append("\n})();\n")
     return "\n".join(parts)
 

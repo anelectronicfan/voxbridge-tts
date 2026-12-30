@@ -18,6 +18,7 @@ Usage:
 """
 
 import argparse
+import importlib.util
 import json
 import re
 import shutil
@@ -191,6 +192,64 @@ def check_js_syntax(runtime_kind: str, runtime_bin: str):
         sys.exit(1)
 
     print(f"  PASS: All {checked} dist JS files passed strict syntax validation ({runtime_kind})")
+
+
+def check_bundler_guards():
+    print("\n=== Suite 2b: Build Bundler Safety Guards & Artifact Parity ===")
+    build_path = ROOT / "scripts" / "build.py"
+    spec = importlib.util.spec_from_file_location("voxbridge_build", build_path)
+    assert spec and spec.loader, "Could not load scripts/build.py"
+    build_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_mod)
+
+    checks = 0
+    # Valid ESM stripping
+    cleaned = build_mod.strip_esm_syntax("import { a, b } from './x.js';\nexport function greet() { return 1; }\nexport const VALUE = 2;")
+    assert "import " not in cleaned and "export " not in cleaned, f"Unexpected leftover ESM: {cleaned!r}"
+    assert "function greet()" in cleaned and "const VALUE = 2;" in cleaned
+    checks += 1
+
+    # Unsupported ESM rejection
+    unsupported_samples = [
+        "export default foo;",
+        "import 'polyfill';",
+        "export { a, b };",
+        "export * from './x.js';",
+        "import('./lazy.js');",
+    ]
+    for sample in unsupported_samples:
+        try:
+            build_mod.strip_esm_syntax(sample)
+        except ValueError:
+            checks += 1
+        else:
+            raise AssertionError(f"strip_esm_syntax failed to reject unsupported ESM: {sample!r}")
+
+    # Top-level declaration extraction ignores indented declarations
+    sample_code = "\n".join([
+        "const TOP_A = 1;",
+        "let topB = 2;",
+        "var topC = 3;",
+        "function topFn() {",
+        "  const inner = 4;",
+        "  function innerFn() {}",
+        "}",
+        "async function topAsync() {}",
+        "class TopClass {}",
+    ])
+    decls = build_mod.extract_top_level_declarations(sample_code)
+    assert decls == ["TOP_A", "topB", "topC", "topFn", "topAsync", "TopClass"], f"Unexpected decls: {decls}"
+    checks += 1
+
+    # Chrome and Firefox content bundles exist, are identical, and match build_content_bundle()
+    expected_bundle = build_mod.build_content_bundle()
+    chrome_bundle = (DIST / "chrome" / "content" / "content.bundle.js").read_text(encoding="utf-8")
+    firefox_bundle = (DIST / "firefox" / "content" / "content.bundle.js").read_text(encoding="utf-8")
+    assert chrome_bundle == firefox_bundle, "Chrome and Firefox content.bundle.js differ"
+    assert chrome_bundle == expected_bundle, "dist content.bundle.js is stale relative to src/ (re-run scripts/build.py)"
+    checks += 1
+
+    print(f"  PASS: {checks} bundler safety guard & bundle parity checks passed")
 
 
 JS_TEST_HARNESS = r"""
@@ -3066,6 +3125,12 @@ async function testPhase0SecuritySuite() {
     assertEq(csModels?.ok, false, 'H1: content script LIST_MODELS is rejected');
     assertEq(counters.listModels, 0, 'H1: rejected LIST_MODELS never invokes provider fetch');
 
+    const csExtractPreview = await callBroker(
+      { type: 'VOXBRIDGE_EXTRACT_PREVIEW', targetTabId: 42, payload: { mode: 'page' } },
+      contentSender
+    );
+    assertEq(csExtractPreview?.ok, false, 'H1: content script EXTRACT_PREVIEW with targetTabId is rejected');
+
     const popModels = await callBroker({ type: 'VOXBRIDGE_LIST_MODELS', provider: { type: 'openai_compat' } }, popupSender);
     assertEq(popModels?.ok, true, 'H1: popup extension page LIST_MODELS succeeds');
     assertEq(popModels?.models?.join(','), 'tts-1', 'H1: popup LIST_MODELS returns discovered models');
@@ -3165,12 +3230,407 @@ async function testPhase0SecuritySuite() {
   }
 }
 
+// ============================================================================
+// Suite 10: Shipped content.bundle.js End-to-End Execution
+// ============================================================================
+async function testShippedContentBundleSuite() {
+  print('\n=== Suite 10: Shipped content.bundle.js Execution ===');
+  const prevBrowser = globalThis.browser;
+  const prevChrome = globalThis.chrome;
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevCss = globalThis.CSS;
+  const prevHighlight = globalThis.Highlight;
+  const prevUtter = globalThis.SpeechSynthesisUtterance;
+  const prevSetInterval = globalThis.setInterval;
+  const prevClearInterval = globalThis.clearInterval;
+  const prevNavigator = globalThis.navigator;
+
+  try {
+    const onMessageListeners = [];
+    const spokenUtterances = [];
+    const activeIntervals = new Map();
+    let nextIntervalId = 1;
+    let cancelCount = 0;
+    let mountedHost = null;
+
+    function makeClassList() {
+      const set = new Set();
+      return {
+        add: (...cls) => cls.forEach((c) => c && set.add(c)),
+        remove: (...cls) => cls.forEach((c) => set.delete(c)),
+        toggle: (c, force) => {
+          const on = force === undefined ? !set.has(c) : Boolean(force);
+          if (on) set.add(c); else set.delete(c);
+          return on;
+        },
+        contains: (c) => set.has(c),
+      };
+    }
+
+    function makeStubEl(tag = 'DIV', id = '') {
+      const children = [];
+      const el = {
+        nodeType: 1,
+        tagName: String(tag).toUpperCase(),
+        id,
+        className: '',
+        classList: makeClassList(),
+        style: { cssText: '' },
+        dataset: {},
+        children,
+        childNodes: children,
+        options: [],
+        value: '',
+        textContent: '',
+        innerHTML: '',
+        scrollTop: 0,
+        clientHeight: 200,
+        offsetTop: 0,
+        offsetHeight: 20,
+        disabled: false,
+        title: '',
+        parentElement: null,
+        parentNode: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        setAttribute: () => {},
+        getAttribute: () => null,
+        appendChild(child) {
+          if (child) {
+            child.parentNode = el;
+            child.parentElement = el;
+            children.push(child);
+            if (el.tagName === 'SELECT') el.options.push(child);
+          }
+          return child;
+        },
+        remove() {
+          if (el === mountedHost) mountedHost = null;
+          if (el.parentNode && Array.isArray(el.parentNode.childNodes)) {
+            const i = el.parentNode.childNodes.indexOf(el);
+            if (i >= 0) el.parentNode.childNodes.splice(i, 1);
+          }
+        },
+        replaceChildren() {
+          children.length = 0;
+          el.options.length = 0;
+        },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getBoundingClientRect: () => ({ left: 20, top: 20, width: 348, height: 220, right: 368, bottom: 240 }),
+        contains: (other) => other === el,
+        matches: () => false,
+        attachShadow() {
+          const byId = new Map();
+          const bySel = new Map();
+          const sr = {
+            innerHTML: '',
+            getElementById(key) {
+              if (!byId.has(key)) byId.set(key, makeStubEl('DIV', key));
+              return byId.get(key);
+            },
+            querySelector(sel) {
+              if (!bySel.has(sel)) bySel.set(sel, makeStubEl('DIV', sel));
+              return bySel.get(sel);
+            },
+            querySelectorAll: () => [],
+          };
+          el.shadowRoot = sr;
+          return sr;
+        },
+      };
+      return el;
+    }
+
+    function makeDomNode(tag, attrs = {}, children = []) {
+      const el = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        id: attrs.id || '',
+        className: attrs.class || '',
+        childNodes: [],
+        children: [],
+        parentElement: null,
+        parentNode: null,
+        hidden: false,
+        getAttribute(name) {
+          return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+        },
+        get textContent() {
+          return el.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join('');
+        },
+        get innerText() {
+          return el.textContent;
+        },
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 200, right: 800, bottom: 200 }),
+        contains(target) {
+          let cur = target;
+          while (cur) {
+            if (cur === el) return true;
+            cur = cur.parentNode || null;
+          }
+          return false;
+        },
+        matches(selector) {
+          return String(selector).split(',').some((raw) => {
+            const sel = raw.trim();
+            if (!sel) return false;
+            if (sel.startsWith('#')) return el.id === sel.slice(1);
+            if (sel.startsWith('.')) return el.className.split(/\s+/).includes(sel.slice(1));
+            const attrMatch = sel.match(/^\[([a-zA-Z0-9_-]+)=["']([^"']+)["']\]$/);
+            if (attrMatch) return el.getAttribute(attrMatch[1]) === attrMatch[2];
+            return el.tagName.toLowerCase() === sel.toLowerCase();
+          });
+        },
+        querySelectorAll(selector) {
+          const out = [];
+          const visit = (node) => {
+            for (const c of node.childNodes || []) {
+              if (c.nodeType === 1) {
+                if (c.matches(selector)) out.push(c);
+                visit(c);
+              }
+            }
+          };
+          visit(el);
+          return out;
+        },
+        querySelector(selector) {
+          return el.querySelectorAll(selector)[0] || null;
+        },
+        appendChild(child) {
+          child.parentNode = el;
+          child.parentElement = el;
+          el.childNodes.push(child);
+          if (child.nodeType === 1) el.children.push(child);
+          if (child.id === 'voxbridge-player-host') mountedHost = child;
+          return child;
+        },
+      };
+      for (const child of children) {
+        const node = typeof child === 'string'
+          ? { nodeType: 3, nodeValue: child, parentNode: el, parentElement: el }
+          : child;
+        el.appendChild(node);
+      }
+      return el;
+    }
+
+    const h1 = makeDomNode('h1', {}, ['Bundle Test Heading']);
+    const p1 = makeDomNode('p', {}, [
+      'First sentence in the shipped content bundle. Second sentence verifies chunking and runtime execution.',
+    ]);
+    const article = makeDomNode('article', {}, [h1, p1]);
+    const body = makeDomNode('body', {}, [article]);
+    const head = makeDomNode('head', {}, []);
+    const docEl = makeDomNode('html', {}, [head, body]);
+
+    const mockConfig = {
+      version: 1,
+      defaultPresetId: 'preset-webspeech',
+      settings: {
+        chunkingMode: 'sentence',
+        chunkMaxChars: 320,
+        prefetchCount: 0,
+        highlightSpoken: true,
+        autoFallbackToWebSpeech: true,
+        theme: 'dark',
+        playerCorner: 'bottom-right',
+        readingProfile: 'clean',
+      },
+      providers: [
+        { id: 'prov-webspeech', name: 'Browser Voices', type: 'web_speech' },
+      ],
+      presets: [
+        {
+          id: 'preset-webspeech',
+          name: 'Browser Voice (Instant)',
+          providerId: 'prov-webspeech',
+          voice: '',
+          model: '',
+          speed: 1.0,
+          playbackMode: 'browser',
+          chunkingMode: 'sentence',
+          chunkMaxChars: 320,
+          prefetchCount: 0,
+          extraParams: {},
+        },
+      ],
+    };
+
+    delete globalThis.browser;
+    delete globalThis.CSS;
+    delete globalThis.Highlight;
+    globalThis.chrome = {
+      runtime: {
+        lastError: null,
+        onMessage: {
+          addListener: (fn) => onMessageListeners.push(fn),
+        },
+        sendMessage(msg, cb) {
+          const reply = msg?.type === 'VOXBRIDGE_GET_CONFIG'
+            ? { ok: true, config: mockConfig }
+            : { ok: true };
+          if (typeof cb === 'function') {
+            Promise.resolve().then(() => cb(reply));
+            return undefined;
+          }
+          return Promise.resolve(reply);
+        },
+      },
+    };
+    globalThis.SpeechSynthesisUtterance = class MockUtterance {
+      constructor(text) {
+        this.text = text;
+        this.rate = 1;
+        this.voice = null;
+        this.onend = null;
+        this.onerror = null;
+      }
+    };
+    globalThis.navigator = {};
+    globalThis.setInterval = (fn) => {
+      const id = nextIntervalId++;
+      activeIntervals.set(id, fn);
+      return id;
+    };
+    globalThis.clearInterval = (id) => {
+      activeIntervals.delete(id);
+    };
+    globalThis.window = {
+      innerWidth: 1280,
+      innerHeight: 800,
+      location: { href: 'https://example.com/article', hostname: 'example.com', pathname: '/article' },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', fontFamily: '' }),
+      matchMedia: () => ({ matches: false }),
+      getSelection: () => ({ toString: () => '', rangeCount: 0 }),
+      speechSynthesis: {
+        speaking: false,
+        pending: false,
+        getVoices: () => [{ name: 'Daniel', lang: 'en-GB', default: true }],
+        speak(utter) {
+          spokenUtterances.push(utter);
+          this.speaking = true;
+        },
+        cancel() {
+          cancelCount++;
+          this.speaking = false;
+        },
+        pause() {},
+        resume() {},
+      },
+    };
+    globalThis.document = {
+      title: 'Bundle Test Page',
+      documentElement: docEl,
+      head,
+      body,
+      addEventListener: () => {},
+      getElementById(id) {
+        if (id === 'voxbridge-player-host') return mountedHost;
+        return body.querySelector('#' + id);
+      },
+      querySelector: (sel) => body.querySelector(sel),
+      querySelectorAll: (sel) => body.querySelectorAll(sel),
+      contains: (node) => node === mountedHost || docEl.contains(node),
+      createElement: (tag) => makeStubEl(tag),
+    };
+
+    const bundleCode = read(ROOT + '/dist/chrome/content/content.bundle.js');
+    new Function(bundleCode)();
+    assertEq(globalThis.window.__VOXBRIDGE_INITIALIZED__, true, 'Shipped bundle sets __VOXBRIDGE_INITIALIZED__');
+    assertEq(onMessageListeners.length, 1, 'Shipped bundle registers exactly one runtime.onMessage listener');
+
+    // Re-injection must be idempotent
+    new Function(bundleCode)();
+    assertEq(onMessageListeners.length, 1, 'Shipped bundle re-execution is idempotent');
+
+    const sendToContent = (message) =>
+      new Promise((resolve) => {
+        let settled = false;
+        const respond = (res) => {
+          if (!settled) {
+            settled = true;
+            resolve(res);
+          }
+        };
+        const isAsync = onMessageListeners[0](message, {}, respond);
+        if (!isAsync) {
+          Promise.resolve().then(() => respond(undefined));
+        }
+      });
+
+    const idleState = await sendToContent({ type: 'VOXBRIDGE_GET_TAB_STATE' });
+    assertEq(idleState?.ok, true, 'Shipped bundle GET_TAB_STATE returns ok');
+    assertEq(idleState?.status, 'idle', 'Shipped bundle initial status is idle');
+    assertEq(idleState?.total, 0, 'Shipped bundle initial total is 0');
+    assertEq(idleState?.presetId, null, 'Shipped bundle initial presetId is null');
+
+    const previewRes = await sendToContent({
+      type: 'VOXBRIDGE_EXTRACT_PREVIEW',
+      payload: { mode: 'page', chunkingMode: 'sentence' },
+    });
+    assertEq(previewRes?.ok, true, 'Shipped bundle EXTRACT_PREVIEW returns ok');
+    const previewJoined = (previewRes?.chunks || []).join(' ');
+    assert(previewJoined.includes('Bundle Test Heading'), 'EXTRACT_PREVIEW includes page heading');
+    assert(previewJoined.includes('First sentence in the shipped content bundle.'), 'EXTRACT_PREVIEW includes first sentence');
+    assert(previewJoined.includes('Second sentence verifies chunking and runtime execution.'), 'EXTRACT_PREVIEW includes second sentence');
+    assertEq(spokenUtterances.length, 0, 'EXTRACT_PREVIEW performs zero speechSynthesis.speak calls');
+    assertEq(mountedHost, null, 'EXTRACT_PREVIEW does not mount floating player host');
+
+    const startRes = await sendToContent({
+      type: 'VOXBRIDGE_START_READING',
+      payload: {
+        mode: 'selection',
+        selectionText: 'Shipped bundle sentence one. Shipped bundle sentence two.',
+        presetId: 'preset-webspeech',
+      },
+    });
+    assertEq(startRes?.ok, true, 'Shipped bundle START_READING resolves ok');
+    assert(Boolean(mountedHost), 'Shipped bundle START_READING mounts #voxbridge-player-host');
+    assertEq(spokenUtterances.length, 1, 'Shipped bundle START_READING speaks sentence 1');
+    assertEq(spokenUtterances[0].text, 'Shipped bundle sentence one.', 'Shipped bundle speaks exact first chunk');
+    assert(activeIntervals.size > 0, 'Shipped bundle starts SpaRouteWatcher interval');
+
+    const playingState = await sendToContent({ type: 'VOXBRIDGE_GET_TAB_STATE' });
+    assertEq(playingState?.status, 'playing', 'Shipped bundle status transitions to playing');
+    assertEq(playingState?.currentIndex, 0, 'Shipped bundle currentIndex is 0');
+    assertEq(playingState?.total, 2, 'Shipped bundle splits selection into 2 chunks');
+    assertEq(playingState?.presetId, 'preset-webspeech', 'Shipped bundle records active presetId');
+
+    const stopRes = await sendToContent({ type: 'VOXBRIDGE_STOP_READING' });
+    assertEq(stopRes?.ok, true, 'Shipped bundle STOP_READING resolves ok');
+    assertEq(mountedHost, null, 'Shipped bundle STOP_READING unmounts #voxbridge-player-host');
+    assertEq(activeIntervals.size, 0, 'Shipped bundle STOP_READING clears SpaRouteWatcher interval');
+    assert(cancelCount >= 1, 'Shipped bundle STOP_READING cancels active speechSynthesis');
+    const stoppedState = await sendToContent({ type: 'VOXBRIDGE_GET_TAB_STATE' });
+    assertEq(stoppedState?.status, 'idle', 'Shipped bundle status returns to idle after stop');
+
+    print('  PASS: Shipped content.bundle.js init, idempotency, EXTRACT_PREVIEW, START_READING, and STOP_READING verified');
+  } finally {
+    if (prevBrowser === undefined) delete globalThis.browser; else globalThis.browser = prevBrowser;
+    if (prevChrome === undefined) delete globalThis.chrome; else globalThis.chrome = prevChrome;
+    if (prevWindow === undefined) delete globalThis.window; else globalThis.window = prevWindow;
+    if (prevDocument === undefined) delete globalThis.document; else globalThis.document = prevDocument;
+    if (prevCss === undefined) delete globalThis.CSS; else globalThis.CSS = prevCss;
+    if (prevHighlight === undefined) delete globalThis.Highlight; else globalThis.Highlight = prevHighlight;
+    if (prevUtter === undefined) delete globalThis.SpeechSynthesisUtterance; else globalThis.SpeechSynthesisUtterance = prevUtter;
+    globalThis.setInterval = prevSetInterval;
+    globalThis.clearInterval = prevClearInterval;
+    if (prevNavigator === undefined) delete globalThis.navigator; else globalThis.navigator = prevNavigator;
+  }
+}
+
 (async () => {
   await testKokoroSuite();
   await testAudioQueueSuite();
   await testProvidersSuite();
   await testAndroidMobileSuite();
   await testPhase0SecuritySuite();
+  await testShippedContentBundleSuite();
 
   print('\n========================================');
   print('JS Suites Summary: ' + passed + ' passed, ' + failed + ' failed');
@@ -3243,6 +3703,7 @@ def main():
     runtime_kind, runtime_bin = find_js_runtime(args.runtime)
     print(f"Using JS runtime: {runtime_kind} ({runtime_bin})")
     check_manifests_and_vendor()
+    check_bundler_guards()
     check_js_syntax(runtime_kind, runtime_bin)
     run_js_suites(runtime_kind, runtime_bin)
     print("\nALL AUTOMATED TESTS PASSED!")

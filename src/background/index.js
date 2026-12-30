@@ -519,6 +519,20 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === MSG.EXTRACT_PREVIEW && message.targetTabId) {
+    if (!isExtensionPageSender(sender)) {
+      sendResponse({ ok: false, error: 'Unauthorized sender for EXTRACT_PREVIEW.' });
+      return false;
+    }
+    sendToTabWithInjection(message.targetTabId, {
+      type: MSG.EXTRACT_PREVIEW,
+      payload: message.payload || {},
+    })
+      .then((result) => sendResponse(result))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
   return false;
 });
 

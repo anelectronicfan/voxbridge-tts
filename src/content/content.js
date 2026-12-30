@@ -1,5 +1,6 @@
 import { ext, sendRuntimeMessage } from '../shared/browser-api.js';
 import { MSG } from '../shared/constants.js';
+import { splitIntoChunks, formatTextForSpeech } from '../shared/text-processing.js';
 import {
   extractReadablePageText,
   extractReadableFromRoot,
@@ -7,7 +8,7 @@ import {
   detectPageSections,
 } from './readability.js';
 import { PageHighlighter } from './highlighter.js';
-import { AudioQueue, SpaRouteWatcher } from './audio-queue.js';
+import { AudioQueue, SpaRouteWatcher, resolveEffectiveChunking } from './audio-queue.js';
 import { FloatingPlayerUI } from './player-ui.js';
 
 if (!window.__VOXBRIDGE_INITIALIZED__) {
@@ -212,15 +213,7 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
     await queue.start(text, { config, presetId });
   }
 
-  async function startReading({ mode, presetId, selectionText }) {
-    const res = await sendRuntimeMessage({ type: MSG.GET_CONFIG });
-    if (!res?.ok || !res.config) {
-      throw new Error('Could not load VoxBridge settings.');
-    }
-    const config = res.config;
-    lastConfig = config;
-    hideSectionOverlay();
-
+  function extractReadingContent({ mode = 'page', selectionText = '', config }) {
     let text = '';
     let highlightRoot = document.body;
     let activeLabel = '';
@@ -249,6 +242,67 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
       highlightRoot = extracted.root || document.body;
       activeLabel = '';
     }
+
+    return { text, highlightRoot, activeLabel };
+  }
+
+  async function extractPreview({
+    mode = 'page',
+    presetId,
+    selectionText = '',
+    chunkingMode = null,
+    chunkMaxChars = null,
+  } = {}) {
+    const res = await sendRuntimeMessage({ type: MSG.GET_CONFIG });
+    if (!res?.ok || !res.config) {
+      throw new Error('Could not load VoxBridge settings.');
+    }
+    const config = res.config;
+    const { text, activeLabel } = extractReadingContent({ mode, selectionText, config });
+    const { mode: effMode, maxChars: effMaxChars } = resolveEffectiveChunking(config, presetId, {
+      chunkingModeOverride: chunkingMode,
+      chunkMaxCharsOverride: chunkMaxChars,
+    });
+    const chunks = text ? splitIntoChunks(text, { mode: effMode, maxChars: effMaxChars }) : [];
+    const spokenChunks = chunks.map((c) => formatTextForSpeech(c, config.settings) || c);
+    const sections =
+      mode === 'selection'
+        ? []
+        : detectPageSections(new WeakMap(), config.settings || {}).map((s) => ({
+            id: s.id,
+            label: s.label,
+            kind: s.kind,
+          }));
+
+    return {
+      ok: true,
+      url: window.location?.href || '',
+      title: document.title || '',
+      mode: mode || 'page',
+      activeLabel,
+      chunkingMode: effMode,
+      chunkMaxChars: effMaxChars,
+      text,
+      chunks,
+      spokenChunks,
+      sections,
+    };
+  }
+
+  async function startReading({ mode, presetId, selectionText }) {
+    const res = await sendRuntimeMessage({ type: MSG.GET_CONFIG });
+    if (!res?.ok || !res.config) {
+      throw new Error('Could not load VoxBridge settings.');
+    }
+    const config = res.config;
+    lastConfig = config;
+    hideSectionOverlay();
+
+    const { text, highlightRoot, activeLabel } = extractReadingContent({
+      mode,
+      selectionText,
+      config,
+    });
 
     player.mount(
       config.settings?.playerCorner || 'bottom-right',
@@ -334,6 +388,13 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
         presetId: queue.presetId,
       });
       return false;
+    }
+
+    if (message.type === MSG.EXTRACT_PREVIEW) {
+      extractPreview(message.payload || {})
+        .then((preview) => sendResponse(preview))
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
     }
 
     return false;

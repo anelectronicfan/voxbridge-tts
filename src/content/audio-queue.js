@@ -19,6 +19,56 @@ function base64ToUint8Array(base64) {
   return bytes;
 }
 
+export function resolveEffectiveChunking(
+  config,
+  presetId,
+  { chunkingModeOverride = null, chunkMaxCharsOverride = null } = {}
+) {
+  const presets = Array.isArray(config?.presets) ? config.presets : [];
+  const preset =
+    presets.find((p) => p.id === presetId) ||
+    presets.find((p) => p.id === config?.defaultPresetId) ||
+    presets[0] ||
+    null;
+  const settings = config?.settings || {};
+
+  let mode = chunkingModeOverride;
+  if (!mode) {
+    if (preset?.chunkingMode && preset.chunkingMode !== CHUNKING_MODES.INHERIT) {
+      mode = preset.chunkingMode;
+    } else {
+      mode = settings.chunkingMode || CHUNKING_MODES.BALANCED;
+    }
+  }
+
+  let maxChars = null;
+  if (chunkMaxCharsOverride && Number(chunkMaxCharsOverride) > 0) {
+    maxChars = Number(chunkMaxCharsOverride);
+  } else if (chunkingModeOverride) {
+    // Use the sensible default cap for the live-selected mode
+    maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
+  } else if (preset?.chunkMaxChars && Number(preset.chunkMaxChars) > 0) {
+    maxChars = Number(preset.chunkMaxChars);
+  } else if (
+    preset?.chunkingMode &&
+    preset.chunkingMode !== CHUNKING_MODES.INHERIT &&
+    preset.chunkingMode !== settings.chunkingMode
+  ) {
+    maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
+  } else if (settings.chunkMaxChars && Number(settings.chunkMaxChars) > 0) {
+    maxChars = Number(settings.chunkMaxChars);
+  } else {
+    maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
+  }
+
+  const prefetchCount =
+    preset?.prefetchCount !== null && preset?.prefetchCount !== undefined && preset?.prefetchCount !== ''
+      ? Math.max(0, Math.min(4, Number(preset.prefetchCount)))
+      : Math.max(0, Math.min(4, Number(settings.prefetchCount ?? 2)));
+
+  return { mode, maxChars, prefetchCount };
+}
+
 /**
  * Configurable-chunk TTS playback queue with prefetching,
  * HTMLAudio + WebAudio CSP-safe playback, live chunk-mode switching,
@@ -91,42 +141,9 @@ export class AudioQueue {
   }
 
   getEffectiveChunking() {
-    const { preset } = this.getActivePresetAndProvider();
-    const settings = this.config?.settings || {};
-
-    let mode = this.chunkingModeOverride;
-    if (!mode) {
-      if (preset?.chunkingMode && preset.chunkingMode !== CHUNKING_MODES.INHERIT) {
-        mode = preset.chunkingMode;
-      } else {
-        mode = settings.chunkingMode || CHUNKING_MODES.BALANCED;
-      }
-    }
-
-    let maxChars = null;
-    if (this.chunkingModeOverride) {
-      // Use the sensible default cap for the live-selected mode
-      maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
-    } else if (preset?.chunkMaxChars && Number(preset.chunkMaxChars) > 0) {
-      maxChars = Number(preset.chunkMaxChars);
-    } else if (
-      preset?.chunkingMode &&
-      preset.chunkingMode !== CHUNKING_MODES.INHERIT &&
-      preset.chunkingMode !== settings.chunkingMode
-    ) {
-      maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
-    } else if (settings.chunkMaxChars && Number(settings.chunkMaxChars) > 0) {
-      maxChars = Number(settings.chunkMaxChars);
-    } else {
-      maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
-    }
-
-    const prefetchCount =
-      preset?.prefetchCount !== null && preset?.prefetchCount !== undefined && preset?.prefetchCount !== ''
-        ? Math.max(0, Math.min(4, Number(preset.prefetchCount)))
-        : Math.max(0, Math.min(4, Number(settings.prefetchCount ?? 2)));
-
-    return { mode, maxChars, prefetchCount };
+    return resolveEffectiveChunking(this.config, this.presetId, {
+      chunkingModeOverride: this.chunkingModeOverride,
+    });
   }
 
   buildChunks(rawText) {
