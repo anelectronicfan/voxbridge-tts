@@ -29,3 +29,8 @@ No architecture, transport, standalone repository name, enrollment mechanism, or
 ## VoxBridge consumer-specific adapter
 
 Preserve the current `debug-artefact-analyst` skill's QA checklist, DR numbering, story status synchronization, media budget and Git snapshot behavior as project-local configuration/analysis rather than generic connector behavior. `scripts/process-debug-artefacts.py` can remain a compatibility entry point during the transition. Existing project path/env override support (`--dir`, `VOXBRIDGE_ARTEFACTS_DIR`) is useful for migration but is not a global inbox design. No `src/` changes are needed for this extraction.
+
+## Phase A validation status (2026-12-31)
+
+- Branch `chore/das-connector-validation` adds `.agents/debug-profile.json` (`write_policy: "handoff_only"`, `require_acoustic_listening: true`) for enrollment into the standalone `debug-artefact-suite` (`anelectronicfan/debug-artefact-suite`).
+- Existing `scripts/process-debug-artefacts.py` and `.agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py` remain **unchanged** and active until side-by-side validation is signed off.

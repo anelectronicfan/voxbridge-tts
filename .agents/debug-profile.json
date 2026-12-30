@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "voxbridge",
+  "display_name": "VoxBridge TTS",
+  "description": "Consumer profile for debug-artefact-suite Phase A validation (US-22 / LP-ART-01). Handoff-only — grants no automatic write authority.",
+  "allowed_media_types": ["video", "image", "audio"],
+  "routing_signals": {
+    "min_score": 3.0,
+    "strong_terms": [
+      "voxbridge",
+      "kokoro",
+      "voicebox",
+      "read whole page",
+      "audio-queue",
+      "pagehighlighter",
+      "kokoro-browser",
+      "static html games",
+      "eye drift"
+    ],
+    "context_terms": [
+      "browser voice",
+      "tts",
+      "onset clipping",
+      "readability",
+      "highlighter",
+      "chunking flow",
+      "synthesizing",
+      "fallback",
+      "4chan",
+      "ai overview",
+      "voice preset",
+      "voice acting",
+      "narration",
+      "storyteller mode",
+      "reading order"
+    ],
+    "negative_terms": [],
+    "folder_hints": [
+      "voxbridge",
+      "voxbridge-tts"
+    ]
+  },
+  "processing_preferences": {
+    "transcribe": "auto",
+    "require_acoustic_listening": true,
+    "acoustic_listening_reason": "ASR text alone cannot detect 2x onset syllable clipping, robotic timbre shifts, or Browser Voice fallback transitions.",
+    "ocr": "auto",
+    "scene_frames_for_ui_banners": true
+  },
+  "qa_contract": {
+    "source_story_ref": "docs/user-stories.json#US-22",
+    "qa_checklist_ref": ".agents/skills/debug-artefact-analyst/references/voxbridge-qa-checklist.md",
+    "report_template_ref": "docs/debug-reports/TEMPLATE.md",
+    "report_id_pattern": "DR-NNN",
+    "required_sections": [
+      "Test Setup",
+      "Timeline of What Happened",
+      "Expected vs. Observed",
+      "Transcript / Notice Text Captured",
+      "Spoken Commentary & Feedback",
+      "Signals & Likely Area"
+    ]
+  },
+  "destination": {
+    "repo_hint": "anelectronicfan/voxbridge-tts",
+    "reports_subdir": "docs/debug-reports",
+    "write_policy": "handoff_only",
+    "forbidden_targets": ["src/", "dist/"]
+  },
+  "retention_policy": {
+    "never_copy_raw_media": true,
+    "keep_evidence_local": true,
+    "packet_store_policy": "reference_by_artifact_id"
+  }
+}
