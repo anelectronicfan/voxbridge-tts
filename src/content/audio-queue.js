@@ -491,6 +491,10 @@ export class AudioQueue {
         throw new Error('TTS provider returned empty audio.');
       }
 
+      if (result.notice) {
+        this.onNotice?.({ type: 'warning', text: result.notice });
+      }
+
       const generatedSpeed = Number(result.generatedSpeed) || 1.0;
       this.currentAudioGeneratedSpeed = generatedSpeed;
       const playbackRate = Math.min(2.5, Math.max(0.5, (Number(this.speed) || 1.0) / generatedSpeed));

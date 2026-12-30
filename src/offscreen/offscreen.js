@@ -4,10 +4,16 @@ import {
   KOKORO_LEADING_SILENCE_MS,
   clampKokoroSpeed,
 } from '../shared/constants.js';
-import { encodeFloat32ToWavBlob, resolveKokoroDeviceAndDtype } from '../providers/kokoro-browser.js';
+import {
+  encodeFloat32ToWavBlob,
+  resolveKokoroDeviceAndDtype,
+  runKokoroGenerateWithGuard,
+} from '../providers/kokoro-browser.js';
 
 let tts = null;
 let loadedKey = '';
+let activeDevice = '';
+let loadedMod = null;
 let loadingPromise = null;
 // ONNX Runtime Web throws "Session already started" if two generate() calls overlap
 // on the same InferenceSession (e.g. Chunk 0 + prefetched Chunk 1). Serialize all calls.
@@ -45,12 +51,15 @@ function enqueueInference(task, { clientId = 'default', token = null } = {}) {
 
 let activeProgressTabId = null;
 
-async function ensureModel({ modelId, dtype, device, tabId = null }) {
+async function ensureModel({ modelId, dtype, device, tabId = null, forceWasm = false }) {
   const resolved = resolveKokoroDeviceAndDtype(device || 'auto', dtype || 'q8');
   const key = `${modelId}|${resolved.dtype}|${resolved.device}`;
   const fallbackKey = `${modelId}|${dtype || 'q8'}|wasm`;
 
-  if (tts && (loadedKey === key || loadedKey === fallbackKey)) return tts;
+  if (tts && !forceWasm && (loadedKey === key || loadedKey === fallbackKey)) return tts;
+  if (tts && forceWasm && activeDevice === 'wasm' && (loadedKey === key || loadedKey === fallbackKey)) {
+    return tts;
+  }
 
   if (typeof tabId === 'number') {
     activeProgressTabId = tabId;
@@ -60,6 +69,7 @@ async function ensureModel({ modelId, dtype, device, tabId = null }) {
     loadingPromise = (async () => {
       const modUrl = ext.runtime.getURL('vendor/kokoro/kokoro.mjs');
       const mod = await import(modUrl);
+      loadedMod = mod;
       const wasmDir = ext.runtime.getURL('vendor/kokoro/');
       if (mod.env?.backends?.onnx?.wasm) {
         mod.env.backends.onnx.wasm.wasmPaths = wasmDir;
@@ -92,13 +102,18 @@ async function ensureModel({ modelId, dtype, device, tabId = null }) {
         });
       };
 
+      const targetDevice = forceWasm ? 'wasm' : resolved.device;
+      const targetDtype = forceWasm ? (dtype || 'q8') : resolved.dtype;
+
       try {
-        tts = await loadWithDevice(resolved.device, resolved.dtype);
+        tts = await loadWithDevice(targetDevice, targetDtype);
+        activeDevice = targetDevice;
         loadedKey = key;
       } catch (err) {
-        if (resolved.device === 'webgpu') {
+        if (targetDevice === 'webgpu') {
           const fallbackDtype = dtype || 'q8';
           tts = await loadWithDevice('wasm', fallbackDtype);
+          activeDevice = 'wasm';
           // Store requested key so subsequent chunks reuse the fallback WASM session
           // instead of retrying WebGPU and reloading the model on every sentence.
           loadedKey = key;
@@ -146,20 +161,26 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (isSuperseded(clientId, token)) {
           return { ok: true, cancelled: true };
         }
-        const instance = await ensureModel({
+        const modelOpts = {
           modelId: modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX',
           dtype: dtype || 'q8',
           device: device || 'auto',
           tabId,
-        });
+        };
+        const instance = await ensureModel(modelOpts);
         if (isSuperseded(clientId, token)) {
           return { ok: true, cancelled: true };
         }
 
         const genSpeed = clampKokoroSpeed(speed);
-        const audio = await instance.generate(text, {
+        const { audio, notice } = await runKokoroGenerateWithGuard({
+          instance,
+          activeDevice,
+          gpuDevice: loadedMod?.env?.backends?.onnx?.webgpu?.device || null,
+          text,
           voice: voice || 'af_heart',
           speed: genSpeed,
+          onFallbackToWasm: () => ensureModel({ ...modelOpts, forceWasm: true }),
         });
 
         const blob =
@@ -173,6 +194,7 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           audioBase64: arrayBufferToBase64(buffer),
           mimeType: 'audio/wav',
           generatedSpeed: genSpeed,
+          ...(notice ? { notice } : {}),
         };
       },
       { clientId, token }
@@ -186,6 +208,8 @@ ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     enqueueInference(async () => {
       tts = null;
       loadedKey = '';
+      activeDevice = '';
+      loadedMod = null;
       return { ok: true };
     })
       .then((res) => sendResponse(res))

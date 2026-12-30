@@ -451,7 +451,7 @@ async function testKokoroSuite() {
     stripEsm('src/shared/browser-api.js') + '\n' +
     stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/providers/kokoro-browser.js') + '\n' +
-    'return { resolveKokoroDeviceAndDtype, encodeFloat32ToWavBlob, enqueueKokoroInference, cancelKokoroRequests, clampKokoroSpeed, ensureDirectKokoroModel, resetDirectKokoroModelForTest };'
+    'return { resolveKokoroDeviceAndDtype, encodeFloat32ToWavBlob, enqueueKokoroInference, cancelKokoroRequests, clampKokoroSpeed, ensureDirectKokoroModel, resetDirectKokoroModelForTest, inspectKokoroAudioSamples, runKokoroGenerateWithGuard };'
   )();
 
   // WebGPU must ALWAYS force fp32 regardless of requested quantization
@@ -621,7 +621,79 @@ async function testKokoroSuite() {
   assertEq(inst2, fakeInstance, 'H3: second chunk returns cached WASM instance');
   assertEq(loadCalls.join(','), 'webgpu|fp32,wasm|q8', 'H3: subsequent chunks reuse WASM session without reloading');
 
-  print('  PASS: Kokoro precision rules, 16-bit PCM WAV, speed clamping, fallback cache & stale-queue superseding verified');
+  // DR-014 / DR-015: inspectKokoroAudioSamples & runKokoroGenerateWithGuard failover
+  const healthySamples = new Float32Array([0.1, -0.2, 0.35, -0.15, 0.05]);
+  assertEq(mod.inspectKokoroAudioSamples(healthySamples).ok, true, 'DR-014: healthy waveform passes sample check');
+  const nanSamples = new Float32Array([NaN, NaN, 0.1, 0.2]);
+  assertEq(mod.inspectKokoroAudioSamples(nanSamples).ok, false, 'DR-014: NaN waveform fails sample check');
+  const extremeSamples = new Float32Array([0.1, 50.0, -40.0, 0.2]);
+  assertEq(mod.inspectKokoroAudioSamples(extremeSamples).ok, false, 'DR-014: extreme amplitude waveform fails sample check');
+  const silentSamples = new Float32Array([0, 0, 0, 0]);
+  assertEq(mod.inspectKokoroAudioSamples(silentSamples).ok, false, 'DR-014: all-zero silent waveform fails sample check');
+
+  // Validation error scope triggers WASM failover even when WebGPU returned finite samples
+  let pushCount = 0;
+  let popCount = 0;
+  let fallbackCalls = 0;
+  const gpuWithValidationErr = {
+    pushErrorScope: (filter) => { if (filter === 'validation') pushCount++; },
+    popErrorScope: async () => { popCount++; return { message: "BindGroup with 'ReduceMeanShared' label is invalid" }; },
+    addEventListener: () => {},
+  };
+  const webGpuInst = { generate: async () => ({ audio: healthySamples, sampling_rate: 24000 }) };
+  const wasmInst = { generate: async () => ({ audio: healthySamples, sampling_rate: 24000 }) };
+  const guardedVal = await mod.runKokoroGenerateWithGuard({
+    instance: webGpuInst,
+    activeDevice: 'webgpu',
+    gpuDevice: gpuWithValidationErr,
+    text: 'Test card 56',
+    voice: 'af_heart',
+    speed: 1.0,
+    onFallbackToWasm: async () => { fallbackCalls++; return wasmInst; },
+  });
+  assertEq(pushCount, 1, 'DR-014: pushErrorScope(validation) called before WebGPU generate');
+  assertEq(popCount, 1, 'DR-014: popErrorScope() balanced after WebGPU generate');
+  assertEq(fallbackCalls, 1, 'DR-014: GPUValidationError triggers WASM failover once');
+  assertEq(guardedVal.fellBackToWasm, true, 'DR-014: returns fellBackToWasm=true on validation error');
+  assert(
+    guardedVal.notice.includes('WebGPU') && guardedVal.notice.includes('WASM'),
+    'DR-014: failover notice mentions both WebGPU and WASM'
+  );
+
+  // Corrupted NaN samples with clean popErrorScope also trigger WASM failover
+  let nanFallbackCalls = 0;
+  const gpuClean = {
+    pushErrorScope: () => {},
+    popErrorScope: async () => null,
+    addEventListener: () => {},
+  };
+  const guardedNan = await mod.runKokoroGenerateWithGuard({
+    instance: { generate: async () => ({ audio: nanSamples, sampling_rate: 24000 }) },
+    activeDevice: 'webgpu',
+    gpuDevice: gpuClean,
+    text: 'Test card 2/66',
+    voice: 'af_heart',
+    speed: 1.0,
+    onFallbackToWasm: async () => { nanFallbackCalls++; return wasmInst; },
+  });
+  assertEq(nanFallbackCalls, 1, 'DR-015: corrupted NaN samples trigger WASM failover even without GPU error');
+  assertEq(guardedNan.fellBackToWasm, true, 'DR-015: returns fellBackToWasm=true on NaN output');
+
+  // Healthy WebGPU run never invokes onFallbackToWasm
+  let healthyFallbackCalls = 0;
+  const guardedOk = await mod.runKokoroGenerateWithGuard({
+    instance: webGpuInst,
+    activeDevice: 'webgpu',
+    gpuDevice: gpuClean,
+    text: 'Healthy sentence',
+    voice: 'af_heart',
+    speed: 1.0,
+    onFallbackToWasm: async () => { healthyFallbackCalls++; return wasmInst; },
+  });
+  assertEq(healthyFallbackCalls, 0, 'DR-014: healthy WebGPU run does not trigger WASM fallback');
+  assertEq(guardedOk.fellBackToWasm, false, 'DR-014: healthy WebGPU run returns fellBackToWasm=false');
+
+  print('  PASS: Kokoro precision rules, 16-bit PCM WAV, speed clamping, fallback cache, WebGPU guard & stale-queue superseding verified');
 }
 
 // ============================================================================
@@ -2284,6 +2356,15 @@ async function testProvidersSuite() {
     requests.push({ url, method: opts.method || 'GET', headers: opts.headers || {}, body: opts.body });
     if (url.endsWith('/health')) return makeResp(200, { gpu: 'mps', model_loaded: true });
     if (url.endsWith('/profiles')) return makeResp(200, [{ id: 'p1', name: 'Narrator', language: 'en' }]);
+    if (url.endsWith('/models')) {
+      if (url.includes('api.openai.com')) {
+        return makeResp(200, { data: [{ id: 'gpt-4o-mini-tts' }, { id: 'whisper-1' }, { id: 'tts-1' }] });
+      }
+      if (url.includes('17493')) {
+        return makeResp(200, { data: [{ id: 'qwen_voice_design' }, { id: 'whisper-large' }, { id: 'tts-1' }] });
+      }
+      return makeResp(200, [{ id: 'kokoro' }, { id: 'whisper-small' }, { id: 'kokoro' }]);
+    }
     if (url.endsWith('/generate')) return makeResp(200, { generation_id: 'gen-42' });
     if (url.endsWith('/audio/gen-42')) return makeResp(200, 'RIFFWAVE', 'audio/wav');
     if (url.endsWith('/speak')) return makeResp(200, { ok: true });
@@ -2296,7 +2377,7 @@ async function testProvidersSuite() {
   const vb = new Function(
     stripEsm('src/shared/browser-api.js') + '\n' +
     stripEsm('src/providers/voicebox.js') + '\n' +
-    'return { testVoicebox, listVoiceboxVoices, synthesizeVoicebox, handoffVoiceboxSpeak };'
+    'return { testVoicebox, listVoiceboxVoices, listVoiceboxModels, synthesizeVoicebox, handoffVoiceboxSpeak };'
   )();
 
   const vbProv = { baseUrl: 'http://127.0.0.1:17493', language: 'en', defaultModel: 'qwen3-tts' };
@@ -2304,6 +2385,8 @@ async function testProvidersSuite() {
   assert(health.ok && health.message.includes('mps'), 'Voicebox /health check succeeds (got: ' + JSON.stringify(health) + ')');
   const profiles = await vb.listVoiceboxVoices(vbProv);
   assertEq(profiles[0]?.id, 'p1', 'Voicebox /profiles parses voice IDs');
+  const vbModels = await vb.listVoiceboxModels(vbProv);
+  assertEq(vbModels.join(','), 'qwen_voice_design,tts-1', 'Voicebox /v1/models excludes whisper models');
   const gen = await vb.synthesizeVoicebox(vbProv, { voice: 'p1', speed: 1.0 }, 'Hello');
   assertEq(gen.mimeType, 'audio/wav', 'Voicebox two-step /generate -> /audio/{id} returns audio/wav');
   assertEq(atob(gen.audioBase64), 'RIFFWAVE', 'Voicebox audio payload decodes cleanly');
@@ -2337,7 +2420,6 @@ async function testProvidersSuite() {
   }
 
   {
-    const src = read(ROOT + '/src/options/options.js');
     const fields = {};
     const doc = { getElementById: id => fields[id] || (fields[id] = { disabled: true }) };
     function Option(text, value) { Object.assign(this, { text, value, dataset: {} }); }
@@ -2349,26 +2431,27 @@ async function testProvidersSuite() {
       get value() { return this.selectedOptions[0].value; }
     });
     const voice = select('pf-voice'), model = select('pf-model');
-    const ui = new Function('document', 'Option', 'pfVoice', 'pfModel', 'config', 'PROVIDER_TYPES',
-      src.slice(src.indexOf('// Keep discovery'), src.indexOf('function resetChoices')) +
-      '\nreturn {fillChoices, fillModels, choiceValue, syncCustom};'
-    )(doc, Option, voice, model, { presets: [{providerId:'local', model:'mine'}] }, {VOICEBOX:'voicebox', OPENAI_COMPAT:'openai_compat'});
-    ui.fillModels({id:'cloud', type:'openai_compat', baseUrl:'https://api.openai.com/v1'}, '', [], true);
+    const presets = [{ providerId: 'local', model: 'mine' }];
+    const pc = new Function(
+      stripEsm('src/options/preset-choices.js') + '\n' +
+      'return { fillChoices, fillModels, choiceValue, syncCustom, voiceLabel };'
+    )();
+    pc.fillModels({ id: 'cloud', type: 'openai_compat', baseUrl: 'https://api.openai.com/v1' }, '', [], true, { select: model, presets, doc, OptionCtor: Option });
     assert(model.options.some(o => o.value === 'tts-1'), 'US-20 OpenAI offers tts-1 without fetching models');
-    ui.fillModels({id:'local', type:'voicebox', useOpenAICompat:true}, '', [], true);
+    pc.fillModels({ id: 'local', type: 'voicebox', useOpenAICompat: true }, '', [], true, { select: model, presets, doc, OptionCtor: Option });
     assert(model.options.some(o => o.value === 'tts-1') && model.options.some(o => o.value === 'mine'), 'US-20 compatible and saved model IDs');
-    assertEq(ui.choiceValue(model), '', 'US-20 provider default preserved');
+    assertEq(pc.choiceValue(model, doc), '', 'US-20 provider default preserved');
     model.options.forEach(o => o.selected = !!o.dataset.manual);
-    ui.syncCustom(model);
+    pc.syncCustom(model, doc);
     fields['pf-model-custom'].value = ' custom-id ';
-    assertEq(ui.choiceValue(model), 'custom-id', 'US-20 manual model entry');
-    ui.fillModels({ id:'other' }, 'legacy', [], true);
+    assertEq(pc.choiceValue(model, doc), 'custom-id', 'US-20 manual model entry');
+    pc.fillModels({ id: 'other' }, 'legacy', [], true, { select: model, presets, doc, OptionCtor: Option });
     assert(model.value === 'legacy' && !model.options.some(o => o.value === 'mine'), 'US-20 preserve unknown ID and isolate providers');
-    const names = [{id:'a', name:'First'}, {id:'b', name:'Second'}];
-    ui.fillChoices(voice, names, 'b', 'Provider default', true);
-    assert(voice.selectedOptions[0].text === 'Second' && ui.choiceValue(voice) === 'b', 'US-21 show name and save ID');
+    const names = [{ id: 'a', name: 'First' }, { id: 'b', name: 'Second' }];
+    pc.fillChoices(voice, names, 'b', 'Provider default', true, { isVoice: true, doc, OptionCtor: Option });
+    assert(voice.selectedOptions[0].text === 'Second' && pc.choiceValue(voice, doc) === 'b', 'US-21 show name and save ID');
     voice.value = 'a';
-    ui.fillChoices(voice, names.slice(1), ui.choiceValue(voice), 'Provider default');
+    pc.fillChoices(voice, names.slice(1), pc.choiceValue(voice, doc), 'Provider default', false, { isVoice: true, doc, OptionCtor: Option });
     assert(voice.value === 'a' && voice.selectedOptions[0].text.includes('Unlisted'), 'US-21 refresh preserves missing selection');
   }
 
@@ -2376,8 +2459,12 @@ async function testProvidersSuite() {
     stripEsm('src/shared/browser-api.js') + '\n' +
     stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/providers/openai-compat.js') + '\n' +
-    'return { synthesizeOpenAICompat };'
+    'return { synthesizeOpenAICompat, listOpenAICompatModels };'
   )();
+  const openAiModels = await oa.listOpenAICompatModels({ baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test' });
+  assertEq(openAiModels.join(','), 'gpt-4o-mini-tts,tts-1', 'OpenAI /models {data} filters to tts models');
+  const localArrayModels = await oa.listOpenAICompatModels({ baseUrl: 'http://127.0.0.1:8880' });
+  assertEq(localArrayModels.join(','), 'kokoro', 'Local /models top-level array excludes whisper and deduplicates');
   const oaRes = await oa.synthesizeOpenAICompat(
     { baseUrl: 'http://127.0.0.1:8880', apiKey: 'sk-test', responseFormat: 'mp3' },
     { voice: 'af_heart', model: 'kokoro', speed: 1.25 },
@@ -2456,6 +2543,7 @@ async function testAndroidMobileSuite() {
         'const resolvePresetAndProvider = () => ({ preset: null, provider: null });\n' +
         'const testProviderConnection = async () => ({ ok: true });\n' +
         'const listProviderVoices = async () => [];\n' +
+        'const listProviderModels = async () => [];\n' +
         'const synthesizeWithProvider = async () => ({ ok: true });\n' +
         'const cancelProviderSynthesis = () => {};\n' +
         'const triggerVoiceboxHandoff = async () => ({ ok: true });\n' +
@@ -2482,6 +2570,7 @@ async function testAndroidMobileSuite() {
       };
     }
     const permCalls = [];
+    let containsAnswer = true;
     globalThis.browser = {
       permissions: {
         request(opts) {
@@ -2491,12 +2580,12 @@ async function testAndroidMobileSuite() {
           permCalls.push(opts);
           return Promise.resolve(true);
         },
-        contains: () => Promise.resolve(true),
+        contains: () => Promise.resolve(containsAnswer),
       },
     };
     const apiWithPerm = new Function(
       stripEsm('src/shared/browser-api.js') + '\n' +
-      'return { requestHostPermission };'
+      'return { requestHostPermission, hasHostPermission };'
     )();
     const tailscaleOk = await apiWithPerm.requestHostPermission('http://100.64.1.2:8880/v1');
     assertEq(tailscaleOk, true, 'US-14: Tailscale URL requestHostPermission resolves true');
@@ -2506,6 +2595,13 @@ async function testAndroidMobileSuite() {
     const localOk = await apiWithPerm.requestHostPermission('http://127.0.0.1:8880/v1');
     assertEq(localOk, true, 'US-14: localhost URL requestHostPermission resolves true');
     assertEq(permCalls.length, 1, 'US-14: localhost skips optional permissions.request');
+
+    assertEq(await apiWithPerm.hasHostPermission('http://127.0.0.1:19999'), true, 'hasHostPermission allows custom-port localhost without prompting');
+    containsAnswer = true;
+    assertEq(await apiWithPerm.hasHostPermission('http://100.64.1.2:17493'), true, 'hasHostPermission returns true for granted Tailscale host');
+    containsAnswer = false;
+    assertEq(await apiWithPerm.hasHostPermission('http://10.0.0.5:17493'), false, 'hasHostPermission returns false for ungranted LAN host');
+    assertEq(permCalls.length, 1, 'hasHostPermission never triggers permissions.request');
 
     globalThis.browser = {};
     const apiNoPerm = new Function(
@@ -2722,8 +2818,98 @@ async function testAndroidMobileSuite() {
     assertEq(selectedSec, 'sec-comments', 'US-14: touch tap still selects the section');
     assertEq(blurred, true, 'US-14: touch tap blurs section chip');
 
+    assert(/\.vb-notice\s*\{[^}]*user-select:\s*text;/s.test(playerUiSrc), 'DR-014: .vb-notice allows text selection');
+    assert(playerUiSrc.includes('max-height: calc(100dvh - 24px)'), 'DR-014: .vb-shell clamps height to viewport');
+    assert(/\.vb-body\s*\{[^}]*overflow-y:\s*auto;/s.test(playerUiSrc), 'DR-014: .vb-body scrolls when viewport is short');
+
     chip.dispatch('pointerenter', { pointerType: 'mouse' });
     assertEq(hoverCalls[0], 'sec-comments', 'US-14: mouse hover still triggers section overlay');
+
+    // DR-014: container-scoped transcript scroll & manual scroll respect + viewport resize clamp
+    let scrollIntoViewCalls = 0;
+    const txItems = [0, 1, 2, 3, 4].map((i) => {
+      const item = {
+        offsetTop: i * 40,
+        offsetHeight: 40,
+        dataset: { index: String(i) },
+        className: 'vb-transcript-item',
+        _current: false,
+        listeners: {},
+        addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+        scrollIntoView() { scrollIntoViewCalls++; },
+      };
+      item.classList = {
+        toggle(cls, force) {
+          if (cls === 'current') item._current = Boolean(force);
+        },
+      };
+      return item;
+    });
+    const txContainer = {
+      scrollTop: 0,
+      clientHeight: 80,
+      children: [],
+      listeners: {},
+      addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+      dispatch(ev) { for (const fn of (this.listeners[ev] || [])) fn(); },
+      appendChild(el) { this.children.push(el); },
+      querySelectorAll() { return txItems; },
+      querySelector(sel) {
+        if (sel.includes('.current')) return txItems.find((it) => it._current) || null;
+        return null;
+      },
+    };
+    ui.els = {
+      ...ui.els,
+      title: makeEl(),
+      sub: makeEl(),
+      wave: makeEl(),
+      btnPlay: makeEl(),
+      btnStop: makeEl(),
+      btnPrev: makeEl(),
+      btnNext: makeEl(),
+      btnRefresh: makeEl(),
+      btnSettings: makeEl(),
+      btnClose: makeEl(),
+      btnList: makeEl(),
+      statusLabel: makeEl(),
+      counter: makeEl(),
+      progress: makeEl(),
+      sentence: makeEl(),
+      speedSelect: makeEl(),
+      presetSelect: { options: [], appendChild() {}, addEventListener() {}, value: '' },
+      chunkModeSelect: makeEl(),
+      transcript: txContainer,
+    };
+    ui.bindEvents();
+    ui.transcriptOpen = true;
+    ui.lastSentenceCount = '5:S0';
+    ui.update({ status: 'playing', currentIndex: 4, total: 5, sentences: ['S0', 'S1', 'S2', 'S3', 'S4'] });
+    assertEq(scrollIntoViewCalls, 0, 'DR-014: transcript auto-scroll never calls scrollIntoView()');
+    assertEq(txContainer.scrollTop, 120, 'DR-014: transcript auto-scroll scrolls container to keep active item visible');
+
+    // User manually scrolls back to Row 1 while playback advances
+    txContainer.scrollTop = 0;
+    txContainer.dispatch('scroll');
+    assertEq(ui.userScrolledTranscript, true, 'DR-014: scrolling active item out of view marks userScrolledTranscript');
+    ui.update({ status: 'playing', currentIndex: 3, total: 5, sentences: ['S0', 'S1', 'S2', 'S3', 'S4'] });
+    assertEq(txContainer.scrollTop, 0, 'DR-014: advancing playback does not yank transcript away from Row 1');
+
+    // Clicking a transcript row clears userScrolledTranscript
+    txContainer.innerHTML = '';
+    ui.lastSentenceCount = '';
+    ui.update({ status: 'playing', currentIndex: 0, total: 1, sentences: ['S0'] });
+    txContainer.children[0].dispatch('click');
+    assertEq(ui.userScrolledTranscript, false, 'DR-014: clicking transcript item re-enables auto-scroll');
+
+    // Resize clamp keeps dragged host visible when viewport shrinks (e.g. docked DevTools)
+    ui.host.style.left = '100px';
+    ui.host.style.top = '500px';
+    globalThis.window.innerHeight = 320;
+    globalThis.window.innerWidth = 360;
+    ui.clampToViewport();
+    assertEq(ui.host.style.top, '252px', 'DR-014: clampToViewport pulls dragged player into shorter viewport');
+    assertEq(ui.host.style.left, '8px', 'DR-014: clampToViewport clamps horizontal position on narrow resize');
 
     print('  PASS: US-14 contextMenus guards, LAN permissions, MediaSession & touch UX verified');
   } finally {
@@ -2775,7 +2961,7 @@ async function testPhase0SecuritySuite() {
     };
     delete globalThis.browser;
 
-    const counters = { testProv: 0, listVoices: 0 };
+    const counters = { testProv: 0, listVoices: 0, listModels: 0 };
     const bgSec = new Function(
       '__counters',
       stripEsm('src/shared/browser-api.js') + '\n' +
@@ -2784,6 +2970,7 @@ async function testPhase0SecuritySuite() {
       'const console = { error: () => {}, warn: () => {}, log: () => {} };\n' +
       'const testProviderConnection = async () => { __counters.testProv++; return { ok: true, message: "tested" }; };\n' +
       'const listProviderVoices = async () => { __counters.listVoices++; return [{ id: "v1", name: "V1" }]; };\n' +
+      'const listProviderModels = async () => { __counters.listModels++; return ["tts-1"]; };\n' +
       'const synthesizeWithProvider = async () => ({ audioBase64: "QUJD", mimeType: "audio/wav" });\n' +
       'const cancelProviderSynthesis = () => {};\n' +
       'const triggerVoiceboxHandoff = async () => ({ ok: true });\n' +
@@ -2875,6 +3062,15 @@ async function testPhase0SecuritySuite() {
     assertEq(csVoices?.ok, false, 'H1: content script LIST_VOICES is rejected');
     assertEq(counters.listVoices, 0, 'H1: rejected LIST_VOICES never invokes provider fetch');
 
+    const csModels = await callBroker({ type: 'VOXBRIDGE_LIST_MODELS', provider: { type: 'openai_compat' } }, contentSender);
+    assertEq(csModels?.ok, false, 'H1: content script LIST_MODELS is rejected');
+    assertEq(counters.listModels, 0, 'H1: rejected LIST_MODELS never invokes provider fetch');
+
+    const popModels = await callBroker({ type: 'VOXBRIDGE_LIST_MODELS', provider: { type: 'openai_compat' } }, popupSender);
+    assertEq(popModels?.ok, true, 'H1: popup extension page LIST_MODELS succeeds');
+    assertEq(popModels?.models?.join(','), 'tts-1', 'H1: popup LIST_MODELS returns discovered models');
+    assertEq(counters.listModels, 1, 'H1: popup LIST_MODELS invokes listProviderModels');
+
     const popTest = await callBroker({ type: 'VOXBRIDGE_TEST_PROVIDER', provider: { type: 'web_speech' } }, popupSender);
     assertEq(popTest?.ok, true, 'H1: popup extension page TEST_PROVIDER succeeds');
     assertEq(counters.testProv, 1, 'H1: popup TEST_PROVIDER invokes testProviderConnection');
@@ -2912,6 +3108,7 @@ async function testPhase0SecuritySuite() {
       stripEsm('src/shared/constants.js') + '\n' +
       'const testVoicebox = async () => ({ ok: true });\n' +
       'const listVoiceboxVoices = async () => [];\n' +
+      'const listVoiceboxModels = async () => [];\n' +
       'const synthesizeVoicebox = async () => ({});\n' +
       'const handoffVoiceboxSpeak = async () => ({ ok: true });\n' +
       'const testElevenLabs = async () => ({ ok: true });\n' +
@@ -2955,6 +3152,10 @@ async function testPhase0SecuritySuite() {
 
     const badSchemeRes = await dispMod.testCustomHttp({ baseUrl: 'file:///etc/hosts' });
     assertEq(badSchemeRes.ok, false, 'Custom HTTP rejects non-http(s) URL schemes');
+
+    // 9c: US-19 hygiene — ensure docs/user-stories.json contains no personal local paths
+    const storiesRaw = read(ROOT + '/docs/user-stories.json');
+    assert(!/[A-Za-z]:\\\\Users\\\\|\/Users\//.test(storiesRaw), 'US-19 hygiene: docs/user-stories.json contains zero personal local paths');
 
     print('  PASS: H1 sender validation, key redaction, HTTP AbortController cancel/timeout & targeted progress verified');
   } finally {

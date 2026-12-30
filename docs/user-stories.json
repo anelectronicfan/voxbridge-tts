@@ -16,10 +16,10 @@
       "title": "Reliable AI playback without unnecessary fallback, overlap crashes, or rapid-skip stalls",
       "story": "As a listener using whole-page reading, I want playback to stay reliably on my configured AI voice engine instead of falling back unnecessarily, crashing on prefetch overlap, or stalling for 30-48s when I skip rapidly with Next/Prev.",
       "source": "Provided (DR-001–DR-009)",
-      "status": "in_progress",
-      "statusLabel": "Open - Kokoro distortion at 1x",
+      "status": "verify",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "src/background/index.js", "src/providers/index.js", "scripts/test.py"],
-      "acceptance": "Includes 150ms skip debounce, Kokoro + HTTP AbortController cancellation & timeouts, stale-prefetch eviction on jump/pause, WebGPU-to-WASM fallback model cache persistence, targeted tab progress routing, and Chrome/Firefox keep-alive + ONNX serialization. Ready for live rapid-skip (DR-009) and Chrome (DR-004) re-test. Replay DR-014 cards 56 and 80 with fresh synthesis. Check intelligibility across later cards and replay a previously cached card separately. Persistent failure remains unconfirmed. DR-015 also reproduces distortion on card 2/66 of the GitHub README at 1x. Include this short case in the listening check."
+      "acceptance": "Includes 150ms skip debounce, Kokoro + HTTP AbortController cancellation & timeouts, stale-prefetch eviction on jump/pause, WebGPU-to-WASM fallback model cache persistence, targeted tab progress routing, Chrome/Firefox keep-alive + ONNX serialization, and runKokoroGenerateWithGuard (captures WebGPU GPUValidationError via pushErrorScope('validation')/popErrorScope() + uncapturederror and corrupted/silent Float32 samples, automatically failing over to WASM while preserving the cached key). Ready for live rapid-skip (DR-009), Chrome (DR-004), and Windows Firefox DR-014/DR-015 re-tests (cards 56, 80, and 2/66 at 1x)."
     },
     {
       "id": "US-03",
@@ -46,10 +46,10 @@
       "title": "Floating mini-player with flow controls, crisp 2x speed, and non-destructive highlighting",
       "story": "As a listener, I want to pause, skip, change speed (up to 2x without clipping starting syllables) or chunking flow, see a clickable transcript, and watch spoken sentences highlight without breaking the host page.",
       "source": "Inferred from codebase + DR-007 feedback",
-      "status": "in_progress",
-      "statusLabel": "Open - Player copy and transcript access",
+      "status": "verify",
+      "statusLabel": "Fix Built · Needs Live Test",
       "relatedFiles": ["src/content/player-ui.js", "src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/content/highlighter.js", "src/shared/text-processing.js"],
-      "acceptance": "Commit 67c65fe clamps Kokoro internal speed + adds leading silence padding and applies remaining speed via pitch-preserved playbackRate. Ready for live 2x listening check. DR-014: Copy the full provider error without triggering player actions. Keep the first transcript row and controls reachable in a short viewport while playback advances. Resizing is one possible solution."
+      "acceptance": "Commit 67c65fe clamps Kokoro internal speed + adds leading silence padding and applies remaining speed via pitch-preserved playbackRate. DR-014 fix: .vb-notice text is now selectable (user-select: text), .vb-shell clamps to viewport height with scrollable .vb-body, and transcript auto-scroll respects manual scrolling to Row 1 without scrolling the host page. Ready for live 2x listening and short-viewport checks."
     },
     {
       "id": "US-06",
@@ -188,7 +188,7 @@
       "source": "Provided (user request)",
       "status": "planned",
       "statusLabel": "Exploration Flag - Not Enabled",
-      "relatedFiles": ["docs/user-stories.json", "C:\\Users\\yufan\\.codex\\config.toml"],
+      "relatedFiles": ["docs/user-stories.json"],
       "acceptance": "Produce a short use-case assessment covering possible NVIDIA App control, capture/debugging, performance/driver inspection, and automation benefits; document required permissions and limits; make no MCP configuration change unless a later explicit approval is given. DR-016 confirms saved replay captures changing overlay metrics and the pointer. Live access remains unverified."
     },
     {
