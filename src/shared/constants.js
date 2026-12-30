@@ -1,5 +1,13 @@
 export const STORAGE_KEY = 'voxbridge_config_v1';
 
+export const BUILD_INFO = {
+  version: '1.0.0',
+  commit: 'dev',
+  dirty: false,
+  commitDate: '',
+  label: 'v1.0.0 (dev)',
+};
+
 export const PROVIDER_TYPES = {
   VOICEBOX: 'voicebox',
   OPENAI_COMPAT: 'openai_compat',

@@ -45,6 +45,17 @@ This builds:
 2. Click **Load Temporary Add-on…**.
 3. Select `voxbridge-tts/dist/firefox/manifest.json`.
 
+## Windows Development Workflow & One-Click Reload (`US-18`)
+
+- **Chromium (Edge / Chrome / Brave):** An unpacked install pointing at `dist/chrome` persists across browser restarts and PC reboots. `scripts/build.py` updates `dist/chrome` and `dist/firefox` **in-place** so Windows keeps the directory handle intact.
+- **One-command rebuild & reload:**
+  1. Double-click `scripts\dev-rebuild.cmd` (or run `powershell -ExecutionPolicy Bypass -File scripts\dev-rebuild.ps1 -Test`).
+  2. Click the **`↻`** icon in the VoxBridge toolbar popup (or **`↻ Reload Extension`** in Options). Saved presets/providers in `storage.local` stay intact, and open tabs automatically tear down the invalidated content script and re-initialize without pressing F5.
+  3. Confirm the commit badge shown in the Popup footer, Options header, and floating HUD matches `git rev-parse --short=7 HEAD`.
+- **Firefox persistence:** Standard Firefox Release clears temporary add-ons loaded via `about:debugging` when the browser closes (a Mozilla policy for unsigned extensions). For persistent Windows Firefox dev testing, either:
+  - Install `dist/voxbridge-firefox.xpi` in **Firefox Developer Edition / Nightly** with `xpinstall.signatures.required = false` in `about:config`, **or**
+  - Launch an isolated dev profile via `scripts\dev-rebuild.ps1 -RunFirefox` (uses `npx web-ext run` with gitignored `.web-ext-profile/` without touching your personal profile).
+
 ## Enabling In-Browser Kokoro-82M (Optional)
 
 Because Manifest V3 blocks loading external scripts/WASM from CDNs at runtime, run this one-time helper to bundle the `kokoro-js` ESM and `onnxruntime-web` WASM runtime locally, then rebuild:
@@ -62,14 +73,23 @@ Reload the extension in your browser, pick the **In-Browser AI — Kokoro Heart*
 - **Kokoro-FastAPI:** Run your container on `http://127.0.0.1:8880` and use the pre-configured **Kokoro Local — Heart** preset (or click **Fetch Voices** to browse all voices).
 - **MLX-Audio / Chatterbox / OpenedAI-Speech:** Add a new **OpenAI-Compatible** provider pointing to its `http://127.0.0.1:<port>/v1` URL.
 
-## Automated Tests (Cross-Platform: `jsc` or Node.js)
+## Automated Tests (Cross-Platform: `jsc`, Node.js & Playwright E2E)
 
-Run the zero-dependency regression suite (manifests, strict JS syntax checks, and 218 JS assertions across 16 site-family fixtures + YouTube Shorts/Section Switcher/Verbosity/Kokoro/Queue tests):
+Run the zero-dependency regression suite (manifests, build provenance, bundler guards, strict JS syntax checks, and 370+ JS assertions including shipped `content.bundle.js` execution):
 
 ```bash
 python3 scripts/test.py                  # Auto-selects jsc, falls back to Node.js
 python3 scripts/test.py --runtime node   # Native on Windows / Linux / macOS
 ```
+
+Run the Playwright real-browser MV3 smoke suite & `US-15` no-TTS dry-run harness (Chromium):
+
+```bash
+python3 scripts/test-e2e.py
+python3 scripts/test-e2e.py --dump-transcripts
+```
+
+See [docs/live-verification-checklist.md](docs/live-verification-checklist.md) for the 4-session manual QA checklist and [docs/reading-order-rubric.md](docs/reading-order-rubric.md) for the `US-15` reading-order rubric.
 
 ## Debug Recording Pipeline (Windows RTX 5080 + Cloud / Mac)
 

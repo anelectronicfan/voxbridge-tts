@@ -1,5 +1,5 @@
 import { ext, sendRuntimeMessage, queryTabs } from '../shared/browser-api.js';
-import { MSG, CHUNKING_DEFAULT_CHARS } from '../shared/constants.js';
+import { MSG, CHUNKING_DEFAULT_CHARS, BUILD_INFO } from '../shared/constants.js';
 import { resolvePresetAndProvider } from '../shared/storage.js';
 
 const presetSelect = document.getElementById('preset-select');
@@ -10,7 +10,9 @@ const btnTest = document.getElementById('btn-test');
 const btnReadSelection = document.getElementById('btn-read-selection');
 const btnReadPage = document.getElementById('btn-read-page');
 const btnStop = document.getElementById('btn-stop');
+const btnReloadExt = document.getElementById('btn-reload-ext');
 const btnOpenOptions = document.getElementById('btn-open-options');
+const popupBuildStamp = document.getElementById('popup-build-stamp');
 const feedback = document.getElementById('feedback');
 
 let currentConfig = null;
@@ -82,6 +84,17 @@ chunkSelect.addEventListener('change', async () => {
 });
 
 btnTest.addEventListener('click', () => checkActiveProvider());
+
+if (popupBuildStamp && BUILD_INFO?.label) {
+  popupBuildStamp.textContent = BUILD_INFO.label;
+  popupBuildStamp.title = BUILD_INFO.commitDate
+    ? `Built from commit ${BUILD_INFO.commit} (${BUILD_INFO.commitDate})`
+    : BUILD_INFO.label;
+}
+
+btnReloadExt?.addEventListener('click', () => {
+  ext?.runtime?.reload?.();
+});
 
 btnOpenOptions.addEventListener('click', () => {
   ext.runtime.openOptionsPage();

@@ -83,6 +83,24 @@ h1 {
 .toast.show { opacity: 1; }
 .toast.err { color: var(--danger); }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.build-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  user-select: text;
+}
+
 .tabs {
   display: flex;
   gap: 6px;

@@ -1,5 +1,6 @@
-import { sendRuntimeMessage, requestHostPermission, hasHostPermission } from '../shared/browser-api.js';
+import { ext, sendRuntimeMessage, requestHostPermission, hasHostPermission } from '../shared/browser-api.js';
 import {
+  BUILD_INFO,
   MSG,
   PROVIDER_TYPES,
   PROVIDER_TYPE_LABELS,
@@ -23,6 +24,20 @@ import {
 
 let config = null;
 const toastEl = document.getElementById('save-toast');
+const optionsBuildStamp = document.getElementById('options-build-stamp');
+const btnReloadExt = document.getElementById('btn-reload-ext');
+
+if (optionsBuildStamp && BUILD_INFO?.label) {
+  optionsBuildStamp.textContent = BUILD_INFO.label;
+  optionsBuildStamp.title = BUILD_INFO.commitDate
+    ? `Built from commit ${BUILD_INFO.commit} (${BUILD_INFO.commitDate})`
+    : BUILD_INFO.label;
+}
+if (btnReloadExt) {
+  btnReloadExt.addEventListener('click', () => {
+    ext?.runtime?.reload?.();
+  });
+}
 
 function showToast(text, isErr = false) {
   toastEl.textContent = text;
