@@ -210,6 +210,22 @@
       "statusLabel": "Implemented · Verify in Edge and Firefox",
       "relatedFiles": ["src/options/options.html", "src/options/options.js", "src/providers/voicebox.js", "scripts/test.py"],
       "acceptance": "In Edge and Firefox, Fetch Voices populates a clearly labelled Voice dropdown with a visible arrow. Show the current voice by name or explicitly indicate the provider default. With two profiles, opening the dropdown shows both names and marks the selection. Users can switch by mouse or keyboard without clearing the field. Saving and reopening preserves the chosen name and uses its ID for playback. Refreshing never silently replaces the selection. If a saved ID cannot be resolved, flag it and keep manual ID entry available."
+    },
+    {
+      "id": "US-22",
+      "title": "Use a standalone debugging and testing suite via a shared artifact connector",
+      "story": "As a developer working across projects, I want recordings, screenshots and other evidence ingested and preprocessed by a project-neutral connector that routes relevant evidence to the appropriate repo and accepts repo-specific QA/report parameters, so VoxBridge consumes a shared debugging/testing suite without owning or duplicating its core.",
+      "source": "Provided (user request, 30 Dec 2026; shared requirement LP-ART-01)",
+      "status": "planned",
+      "statusLabel": "Planned — Shared Connector Extraction",
+      "relatedFiles": [
+        "docs/debug-connector-handoff.md",
+        "scripts/process-debug-artefacts.py",
+        ".agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py",
+        ".agents/skills/debug-artefact-analyst/SKILL.md",
+        "docs/debug-reports/TEMPLATE.md"
+      ],
+      "acceptance": "Read docs/debug-connector-handoff.md; reconcile equivalent client story with the other project and choose one independent implementation. Generic inbox discovers nested files, processes complete artifacts idempotently, preserves every audio stream and timestamps, and may route to zero/one/multiple authorized repos. VoxBridge specifies its own QA, acoustic listening, DR format and story/snapshot handling. Demonstrate multiple consumer profiles, unassigned capture, and compatibility with existing workflows before migration; no raw evidence in Git."
     }
   ]
 }
