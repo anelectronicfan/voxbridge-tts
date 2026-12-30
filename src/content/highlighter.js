@@ -1,23 +1,18 @@
 /**
  * Non-destructive live sentence highlighter using the CSS Custom Highlight API
  * (never mutates React/Vue/SPA DOM nodes). Gracefully becomes a no-op if unsupported.
+ *
+ * Shares exclusion rules with readability.js via src/content/site-rules.js.
  */
+
+import { resolveReadingFilters } from '../shared/constants.js';
+import {
+  ICON_FONT_PATTERN,
+  isHighlightExcludedElement,
+} from './site-rules.js';
 
 const HIGHLIGHT_NAME = 'voxbridge-spoken';
 const STYLE_ID = 'voxbridge-highlight-style';
-
-const HIGHLIGHT_SKIP_TAGS = new Set([
-  'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'TEMPLATE', 'SVG', 'BUTTON',
-  'INPUT', 'SELECT', 'OPTION', 'IFRAME', 'OBJECT', 'EMBED', 'CANVAS',
-  'FIGURE', 'FIGCAPTION', 'IMG', 'AUDIO', 'VIDEO', 'VIDEO-VOYAGER',
-]);
-
-const HIGHLIGHT_SKIP_CLASSES = new Set([
-  'mw-editsection', 'mw-editsection-bracket', 'mw-cite-backlink', 'mw-jump-link',
-  'infobox', 'portable-infobox', 'navbox', 'vertical-navbox', 'hatnote',
-  'reflist', 'references', 'thumb', 'thumbcaption', 'noprint', 'shortdescription',
-  'sideArrows', 'fileText', 'nameBlock', 'dateTime', 'postNum', 'quotelink', 'backlink',
-]);
 
 const HIGHLIGHT_BLOCK_TAGS = new Set([
   'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIV',
@@ -25,9 +20,6 @@ const HIGHLIGHT_BLOCK_TAGS = new Set([
   'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION',
   'SUMMARY', 'TABLE', 'TD', 'TH', 'TR', 'UL',
 ]);
-
-const HIGHLIGHT_ICON_FONT_RE =
-  /\b(google\s*symbols|material\s*icons|material\s*symbols|font\s*awesome|fontawesome|icomoon|ionicons|glyphicons|feather|remixicon|codicon)\b/i;
 
 const HIGHLIGHT_ZERO_WIDTH_RE = /[\u200B-\u200D\uFEFF\u00AD]/;
 
@@ -56,43 +48,26 @@ function buildNormalizedProjection(str) {
   return { norm, map };
 }
 
-function getHighlightClassTokens(el) {
-  const cls = typeof el.className === 'string' ? el.className : (el.getAttribute?.('class') || '');
-  const trimmed = cls.trim();
-  return trimmed ? trimmed.split(/\s+/) : [];
-}
-
-function isHighlightExcludedElement(el, rootNode) {
-  if (!el || el.nodeType !== 1) return true;
-  if (el.id === 'voxbridge-player-host' || el.id === 'voxbridge-section-overlay') return true;
-  if (el === rootNode) return false;
-  if (HIGHLIGHT_SKIP_TAGS.has(el.tagName)) return true;
-
-  if (
-    el.getAttribute?.('data-subtree') === 'aimhl' ||
-    el.getAttribute?.('data-crb') !== null ||
-    el.getAttribute?.('data-vid') !== null
-  ) {
-    return true;
-  }
-
-  const role = (el.getAttribute?.('role') || '').toLowerCase();
-  if (role === 'button') {
-    if (typeof isExcludedRoleButton === 'function') {
-      if (isExcludedRoleButton(el)) return true;
-    } else if (!['SPAN', 'A', 'B', 'STRONG', 'EM', 'I', 'MARK'].includes(el.tagName)) {
-      return true;
+function isIgnoredMutationNode(node) {
+  let cur = node;
+  while (cur) {
+    if (cur.nodeType === 1) {
+      if (
+        cur.id === 'voxbridge-player-host' ||
+        cur.id === 'voxbridge-section-overlay' ||
+        cur.id === STYLE_ID
+      ) {
+        return true;
+      }
+    }
+    if (cur.parentElement) {
+      cur = cur.parentElement;
+    } else if (cur.parentNode) {
+      cur = cur.parentNode.nodeType === 11 && cur.parentNode.host ? cur.parentNode.host : cur.parentNode;
+    } else {
+      cur = null;
     }
   }
-
-  const tokens = getHighlightClassTokens(el);
-  if (tokens.length > 0) {
-    for (const tok of tokens) {
-      if (HIGHLIGHT_SKIP_CLASSES.has(tok)) return true;
-    }
-    if (el.tagName === 'SUP' && tokens.includes('reference')) return true;
-  }
-
   return false;
 }
 
@@ -102,16 +77,25 @@ export class PageHighlighter {
       typeof CSS !== 'undefined' &&
       Boolean(CSS.highlights) &&
       typeof Highlight === 'function';
+    this.rootNode = null;
+    this.indexOptions = {};
     this.textIndex = [];
     this.fullText = '';
     this.normText = '';
     this.normMap = [];
+    this.boundsByIndex = new Map();
     this.searchCursor = 0;
+    this.indexDirty = false;
+    this.observer = null;
+    this.injectedStyles = new Set();
   }
 
   ensureStyle(targetRoot = document) {
     if (!this.supported || !targetRoot) return;
-    if (typeof targetRoot.getElementById === 'function' && targetRoot.getElementById(STYLE_ID)) {
+    const existing =
+      (typeof targetRoot.getElementById === 'function' && targetRoot.getElementById(STYLE_ID)) ||
+      (typeof targetRoot.querySelector === 'function' && targetRoot.querySelector(`#${STYLE_ID}`));
+    if (existing) {
       return;
     }
     const style = document.createElement('style');
@@ -124,21 +108,101 @@ export class PageHighlighter {
     `;
     if (targetRoot === document) {
       (document.head || document.documentElement).appendChild(style);
+      this.injectedStyles.add(style);
     } else if (typeof targetRoot.appendChild === 'function') {
       targetRoot.appendChild(style);
+      this.injectedStyles.add(style);
     }
   }
 
-  indexRoot(rootNode) {
+  removeInjectedStyles() {
+    for (const styleEl of this.injectedStyles) {
+      try {
+        if (typeof styleEl.remove === 'function') {
+          styleEl.remove();
+        } else if (styleEl.parentNode && typeof styleEl.parentNode.removeChild === 'function') {
+          styleEl.parentNode.removeChild(styleEl);
+        } else if (styleEl.parentNode && Array.isArray(styleEl.parentNode.childNodes)) {
+          const i = styleEl.parentNode.childNodes.indexOf(styleEl);
+          if (i >= 0) styleEl.parentNode.childNodes.splice(i, 1);
+        }
+      } catch {
+        // Ignore cleanup errors on detached roots
+      }
+    }
+    this.injectedStyles.clear();
+  }
+
+  disconnectObserver() {
+    if (this.observer) {
+      try {
+        this.observer.disconnect();
+      } catch {
+        // Ignore
+      }
+      this.observer = null;
+    }
+  }
+
+  observeRoot(target) {
+    if (!target || typeof MutationObserver !== 'function') return;
+    if (!this.observer) {
+      this.observer = new MutationObserver((records) => {
+        if (!Array.isArray(records) || records.length === 0) return;
+        let relevant = false;
+        for (const rec of records) {
+          if (!rec?.target || isIgnoredMutationNode(rec.target)) continue;
+          const added = rec.addedNodes ? Array.from(rec.addedNodes) : [];
+          const removed = rec.removedNodes ? Array.from(rec.removedNodes) : [];
+          if (rec.type === 'childList' || added.length > 0 || removed.length > 0) {
+            if (
+              added.some((n) => !isIgnoredMutationNode(n)) ||
+              removed.some((n) => !isIgnoredMutationNode(n))
+            ) {
+              relevant = true;
+              break;
+            }
+          } else {
+            relevant = true;
+            break;
+          }
+        }
+        if (relevant) {
+          this.indexDirty = true;
+          this.boundsByIndex.clear();
+        }
+      });
+    }
+    try {
+      this.observer.observe(target, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    } catch {
+      // Ignore unsupported observation targets (e.g. minimal mock nodes)
+    }
+  }
+
+  indexRoot(rootNode, options = {}) {
+    this.disconnectObserver();
     this.clear();
+    this.rootNode = rootNode || null;
+    this.indexOptions = options && typeof options === 'object' ? options : {};
     this.textIndex = [];
     this.fullText = '';
     this.normText = '';
     this.normMap = [];
+    this.boundsByIndex.clear();
     this.searchCursor = 0;
+    this.indexDirty = false;
 
     if (!this.supported || !rootNode) return;
     this.ensureStyle(document);
+    this.observeRoot(rootNode);
+
+    const filters =
+      typeof resolveReadingFilters === 'function' ? resolveReadingFilters(this.indexOptions) : null;
 
     let currentOffset = 0;
     let pendingSpace = false;
@@ -154,7 +218,7 @@ export class PageHighlighter {
           style.visibility === 'hidden' ||
           style.visibility === 'collapse' ||
           (style.opacity !== '' && parseFloat(style.opacity) === 0) ||
-          (style.fontFamily && HIGHLIGHT_ICON_FONT_RE.test(style.fontFamily))
+          (style.fontFamily && ICON_FONT_PATTERN.test(style.fontFamily))
         ) {
           return false;
         }
@@ -175,7 +239,6 @@ export class PageHighlighter {
         const raw = node.nodeValue || '';
         if (!raw) return;
 
-        // Check whether there is any non-whitespace, non-zero-width character
         let hasVisibleChar = false;
         let hasWhitespace = false;
         for (let i = 0; i < raw.length; i++) {
@@ -192,7 +255,6 @@ export class PageHighlighter {
           return;
         }
 
-        // Peek first visible character to decide whether pendingSpace should be emitted
         let firstNonZw = '';
         for (let i = 0; i < raw.length; i++) {
           const ch = raw[i];
@@ -215,8 +277,6 @@ export class PageHighlighter {
         }
         pendingSpace = false;
 
-        // Collapse whitespace globally across text nodes and strip zero-width chars
-        // while preserving exact original DOM offsets.
         const normalizedChars = [];
         const origOffsets = [];
         let inSpace = prevEndedWithSpace;
@@ -255,7 +315,7 @@ export class PageHighlighter {
       }
 
       if (node.nodeType !== 1) return;
-      if (isHighlightExcludedElement(node, rootNode)) {
+      if (isHighlightExcludedElement(node, rootNode, { filters })) {
         if (this.fullText.length > 0) pendingSpace = true;
         return;
       }
@@ -276,6 +336,7 @@ export class PageHighlighter {
         }
       } else if (node.shadowRoot) {
         this.ensureStyle(node.shadowRoot);
+        this.observeRoot(node.shadowRoot);
         for (const child of node.shadowRoot.childNodes) walk(child);
       } else {
         for (const child of node.childNodes) walk(child);
@@ -291,80 +352,117 @@ export class PageHighlighter {
     this.normMap = projected.map;
   }
 
-  findMatchBounds(needle) {
-    // Tier 1: Exact match in fullText (forward from cursor first, then wrap)
-    let idx = this.fullText.indexOf(needle, this.searchCursor);
-    if (idx === -1) {
-      idx = this.fullText.indexOf(needle);
+  findNormCursorForOffset(rawOffset) {
+    let lo = 0;
+    let hi = this.normMap.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.normMap[mid] < rawOffset) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
     }
-    if (idx !== -1) {
+    return lo;
+  }
+
+  findMatchBounds(needle, { minOffset = 0, maxOffset = this.fullText.length } = {}) {
+    const lo = Math.max(0, minOffset);
+    const hi = Math.min(this.fullText.length, maxOffset);
+    if (lo >= hi || !needle) return null;
+
+    // Tier 1: Exact match strictly within [lo, hi]
+    const idx = this.fullText.indexOf(needle, lo);
+    if (idx !== -1 && idx + needle.length <= hi) {
       return { start: idx, end: idx + needle.length };
     }
 
     // Tier 2: Normalized alphanumeric match (resilient to em-dash spacing, smart quotes, inline spans)
     const { norm: normNeedle } = buildNormalizedProjection(needle);
     if (normNeedle.length >= 3 && this.normText.length > 0) {
-      // Map searchCursor to approximate normText cursor
-      let normCursor = 0;
-      if (this.searchCursor > 0) {
-        for (let i = 0; i < this.normMap.length; i++) {
-          if (this.normMap[i] >= this.searchCursor) {
-            normCursor = i;
-            break;
-          }
-        }
-      }
-      let nIdx = this.normText.indexOf(normNeedle, normCursor);
-      if (nIdx === -1) {
-        nIdx = this.normText.indexOf(normNeedle);
-      }
+      const normStart = this.findNormCursorForOffset(lo);
+      const nIdx = this.normText.indexOf(normNeedle, normStart);
       if (nIdx !== -1) {
         const start = this.normMap[nIdx];
         let end = this.normMap[nIdx + normNeedle.length - 1] + 1;
-        // Include trailing sentence punctuation if needle ended with matching punctuation
-        const tailPunct = needle.match(/[.,;:!?)\]"'”’]+$/);
-        if (tailPunct) {
-          const after = this.fullText.slice(end, end + tailPunct[0].length);
-          if (after === tailPunct[0]) {
-            end += tailPunct[0].length;
-          } else if (after && /[.,;:!?)\]"'”’]/.test(after[0])) {
-            end += 1;
+        if (start >= lo && end <= hi) {
+          const tailPunct = needle.match(/[.,;:!?)\]"'”’]+$/);
+          if (tailPunct) {
+            const after = this.fullText.slice(end, Math.min(hi, end + tailPunct[0].length));
+            if (after === tailPunct[0]) {
+              end += tailPunct[0].length;
+            } else if (after && /[.,;:!?)\]"'”’]/.test(after[0])) {
+              end += 1;
+            }
+          }
+          if (end <= hi) {
+            return { start, end };
           }
         }
-        return { start, end };
       }
     }
 
-    // Tier 3: Start + End anchor match so inline DOM noise never truncates the end of a sentence
+    // Tier 3: Start + End anchor match strictly within [lo, hi]
     if (needle.length > 24) {
       for (const prefixLen of [36, 24, 16]) {
         if (needle.length <= prefixLen) continue;
         const prefix = needle.slice(0, prefixLen);
-        let pIdx = this.fullText.indexOf(prefix, this.searchCursor);
-        if (pIdx === -1) pIdx = this.fullText.indexOf(prefix);
-        if (pIdx === -1) continue;
+        const pIdx = this.fullText.indexOf(prefix, lo);
+        if (pIdx === -1 || pIdx + prefixLen > hi) continue;
 
-        let end = Math.min(this.fullText.length, pIdx + needle.length);
+        let end = Math.min(hi, pIdx + needle.length);
         for (const suffixLen of [24, 16, 10]) {
           if (needle.length <= prefixLen + suffixLen) continue;
           const suffix = needle.slice(-suffixLen);
           const winStart = pIdx + Math.max(prefixLen, Math.floor(needle.length * 0.5));
-          const winEnd = Math.min(this.fullText.length, pIdx + Math.ceil(needle.length * 1.45) + 48);
+          const winEnd = Math.min(hi, pIdx + Math.ceil(needle.length * 1.45) + 48);
           const sIdx = this.fullText.indexOf(suffix, winStart);
           if (sIdx !== -1 && sIdx + suffix.length <= winEnd) {
             end = sIdx + suffix.length;
             break;
           }
         }
-        return { start: pIdx, end };
+        if (end > pIdx && end <= hi) {
+          return { start: pIdx, end };
+        }
       }
     }
 
     return null;
   }
 
-  highlightSentence(sentence, enabled = true) {
-    if (!this.supported || !enabled || !sentence || this.textIndex.length === 0) {
+  getBackwardSearchWindow(index) {
+    let prevEnd = 0;
+    let nextStart = this.fullText.length;
+    if (typeof index !== 'number') {
+      return { prevEnd, nextStart };
+    }
+    for (const [cachedIdx, cachedBounds] of this.boundsByIndex.entries()) {
+      if (cachedIdx < index && cachedBounds.end > prevEnd) {
+        prevEnd = cachedBounds.end;
+      } else if (cachedIdx > index && cachedBounds.start < nextStart) {
+        nextStart = cachedBounds.start;
+      }
+    }
+    if (prevEnd > nextStart) {
+      return { prevEnd: 0, nextStart };
+    }
+    return { prevEnd, nextStart };
+  }
+
+  highlightSentence(sentence, enabled = true, { index = null, allowBackward = false } = {}) {
+    if (!this.supported || !enabled || !sentence) {
+      this.clear();
+      return;
+    }
+
+    let reindexed = false;
+    if (this.indexDirty && this.rootNode) {
+      this.indexRoot(this.rootNode, this.indexOptions);
+      reindexed = true;
+    }
+
+    if (this.textIndex.length === 0) {
       this.clear();
       return;
     }
@@ -378,16 +476,49 @@ export class PageHighlighter {
       return;
     }
 
-    const bounds = this.findMatchBounds(needle);
+    let bounds = null;
+    if (allowBackward && !reindexed) {
+      if (typeof index === 'number' && this.boundsByIndex.has(index)) {
+        bounds = this.boundsByIndex.get(index);
+      } else {
+        const { prevEnd, nextStart } = this.getBackwardSearchWindow(index);
+        bounds =
+          this.findMatchBounds(needle, { minOffset: prevEnd, maxOffset: nextStart }) ||
+          this.findMatchBounds(needle, { minOffset: 0, maxOffset: nextStart }) ||
+          this.findMatchBounds(needle, { minOffset: 0, maxOffset: this.fullText.length });
+      }
+    } else {
+      // Strictly forward-only on normal advance so repeated sentences never wrap to an earlier match
+      bounds = this.findMatchBounds(needle, {
+        minOffset: reindexed ? 0 : this.searchCursor,
+        maxOffset: this.fullText.length,
+      });
+    }
+
     if (!bounds || bounds.end <= bounds.start) {
       this.clear();
       return;
     }
 
-    this.searchCursor = bounds.start;
+    let startLoc = this.resolveOffset(bounds.start, false);
+    let endLoc = this.resolveOffset(bounds.end, true);
 
-    const startLoc = this.resolveOffset(bounds.start, false);
-    const endLoc = this.resolveOffset(bounds.end, true);
+    if (
+      this.rootNode &&
+      !reindexed &&
+      (!startLoc || !endLoc || startLoc.node.isConnected === false || endLoc.node.isConnected === false)
+    ) {
+      this.indexRoot(this.rootNode, this.indexOptions);
+      reindexed = true;
+      bounds = this.findMatchBounds(needle, { minOffset: 0, maxOffset: this.fullText.length });
+      if (!bounds || bounds.end <= bounds.start) {
+        this.clear();
+        return;
+      }
+      startLoc = this.resolveOffset(bounds.start, false);
+      endLoc = this.resolveOffset(bounds.end, true);
+    }
+
     if (!startLoc || !endLoc) {
       this.clear();
       return;
@@ -407,7 +538,11 @@ export class PageHighlighter {
       range.setEnd(endLoc.node, endLoc.offset);
       CSS.highlights.set(HIGHLIGHT_NAME, new Highlight(range));
 
-      // Smoothly scroll into view if outside viewport
+      if (typeof index === 'number') {
+        this.boundsByIndex.set(index, bounds);
+      }
+      this.searchCursor = bounds.end;
+
       const rect = range.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         if (rect.top < 80 || rect.bottom > window.innerHeight - 120) {
@@ -423,54 +558,66 @@ export class PageHighlighter {
   }
 
   resolveOffset(globalOffset, isEnd) {
+    const len = this.textIndex.length;
+    if (len === 0) return null;
+
     if (!isEnd) {
-      for (let i = 0; i < this.textIndex.length; i++) {
-        const entry = this.textIndex[i];
-        if (globalOffset >= entry.start && globalOffset < entry.end) {
-          const local = globalOffset - entry.start;
-          return { node: entry.node, offset: entry.origOffsets[local] ?? 0 };
-        }
-        // If globalOffset landed on a synthetic space gap, advance to the start of the next text node
-        if (globalOffset < entry.start) {
-          return { node: entry.node, offset: entry.origOffsets[0] ?? 0 };
+      let lo = 0;
+      let hi = len;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (this.textIndex[mid].end <= globalOffset) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
         }
       }
-      return null;
-    }
-
-    for (let i = 0; i < this.textIndex.length; i++) {
-      const entry = this.textIndex[i];
-      if (globalOffset > entry.start && globalOffset <= entry.end) {
+      if (lo >= len) return null;
+      const entry = this.textIndex[lo];
+      if (globalOffset >= entry.start && globalOffset < entry.end) {
         const local = globalOffset - entry.start;
-        if (local <= 0) {
-          return { node: entry.node, offset: entry.origOffsets[0] ?? 0 };
-        }
-        const prevCharOrig = entry.origOffsets[local - 1];
-        const endOff =
-          typeof prevCharOrig === 'number'
-            ? Math.min(entry.rawLength, prevCharOrig + 1)
-            : entry.rawLength;
-        return { node: entry.node, offset: endOff };
+        return { node: entry.node, offset: entry.origOffsets[local] ?? 0 };
       }
-      if (globalOffset <= entry.start && i > 0) {
-        const prev = this.textIndex[i - 1];
-        const lastOrig = prev.origOffsets[prev.origOffsets.length - 1];
-        const endOff =
-          typeof lastOrig === 'number'
-            ? Math.min(prev.rawLength, lastOrig + 1)
-            : prev.rawLength;
-        return { node: prev.node, offset: endOff };
-      }
+      return { node: entry.node, offset: entry.origOffsets[0] ?? 0 };
     }
 
-    if (this.textIndex.length > 0) {
-      const last = this.textIndex[this.textIndex.length - 1];
+    let lo = 0;
+    let hi = len;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.textIndex[mid].end < globalOffset) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo >= len) {
+      const last = this.textIndex[len - 1];
       return { node: last.node, offset: last.rawLength };
     }
-    return null;
+    const entry = this.textIndex[lo];
+    if (globalOffset > entry.start && globalOffset <= entry.end) {
+      const local = globalOffset - entry.start;
+      const prevCharOrig = entry.origOffsets[local - 1];
+      const endOff =
+        typeof prevCharOrig === 'number'
+          ? Math.min(entry.rawLength, prevCharOrig + 1)
+          : entry.rawLength;
+      return { node: entry.node, offset: endOff };
+    }
+    if (lo > 0) {
+      const prev = this.textIndex[lo - 1];
+      const lastOrig = prev.origOffsets[prev.origOffsets.length - 1];
+      const endOff =
+        typeof lastOrig === 'number'
+          ? Math.min(prev.rawLength, lastOrig + 1)
+          : prev.rawLength;
+      return { node: prev.node, offset: endOff };
+    }
+    return { node: entry.node, offset: entry.origOffsets[0] ?? 0 };
   }
 
-  clear() {
+  clear({ removeStyles = false } = {}) {
     if (this.supported) {
       try {
         CSS.highlights.delete(HIGHLIGHT_NAME);
@@ -478,5 +625,22 @@ export class PageHighlighter {
         // Ignore
       }
     }
+    if (removeStyles) {
+      this.removeInjectedStyles();
+    }
+  }
+
+  destroy() {
+    this.disconnectObserver();
+    this.clear({ removeStyles: true });
+    this.rootNode = null;
+    this.indexOptions = {};
+    this.textIndex = [];
+    this.fullText = '';
+    this.normText = '';
+    this.normMap = [];
+    this.boundsByIndex.clear();
+    this.searchCursor = 0;
+    this.indexDirty = false;
   }
 }

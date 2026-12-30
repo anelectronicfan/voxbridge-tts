@@ -382,6 +382,218 @@ def check_hud_and_highlights(ctx, sw, build_info: dict):
         page.close()
 
 
+def check_highlighter_hardening(ctx, sw):
+    target_url = "https://example.org/phase3b-highlighter"
+    html = """<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Phase 3b Highlighter Hardening</title></head>
+<body>
+  <main>
+    <h1 id="page-heading">Phase 3b Highlighter Hardening</h1>
+    <div id="shadow-article"></div>
+  </main>
+  <script>
+    const host = document.getElementById('shadow-article');
+    const sr = host.attachShadow({ mode: 'open' });
+    const rows = [
+      ['p1', 'Repeated warning: check telemetry.'],
+      ['p2', 'Unique middle paragraph explaining phase three hardening.'],
+      ['p3', 'Repeated warning: check telemetry.'],
+      ['p4', 'Dynamic paragraph placeholder before mutation.'],
+    ];
+    for (const [id, text] of rows) {
+      const p = document.createElement('p');
+      p.id = id;
+      p.textContent = text;
+      sr.appendChild(p);
+    }
+  </script>
+</body>
+</html>
+"""
+
+    def handle_route(route):
+        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+
+    page = ctx.new_page()
+    try:
+        page.set_viewport_size({"width": 1280, "height": 800})
+        ctx.route(target_url, handle_route)
+        page.goto(target_url, wait_until="load")
+        tab_id = wait_for_content_script(sw, page)
+
+        start_res = send_tab_message(
+            sw,
+            tab_id,
+            {
+                "type": "VOXBRIDGE_START_READING",
+                "payload": {"mode": "page", "presetId": "preset-webspeech"},
+            },
+        )
+        assert isinstance(start_res, dict) and start_res.get("ok") is True, (
+            f"Highlighter hardening test: START_READING failed: {start_res}"
+        )
+
+        page.wait_for_function(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host')?.shadowRoot;
+                return Boolean(sr && sr.querySelectorAll('.vb-transcript-item').length >= 5);
+            }""",
+            timeout=5000,
+        )
+
+        def get_highlight_info():
+            return page.evaluate(
+                """() => {
+                    const hostSr = document.getElementById('shadow-article')?.shadowRoot;
+                    const docStyle = Boolean(document.getElementById('voxbridge-highlight-style'));
+                    const shadowStyle = Boolean(hostSr && hostSr.getElementById('voxbridge-highlight-style'));
+                    const hl = CSS.highlights?.get('voxbridge-spoken');
+                    const firstRange = hl ? Array.from(hl)[0] : null;
+                    const container = firstRange?.startContainer || null;
+                    const parentId = container?.parentElement?.id || container?.id || '';
+                    const text = firstRange ? firstRange.toString().trim() : '';
+                    return { docStyle, shadowStyle, size: hl ? hl.size : 0, parentId, text };
+                }"""
+            )
+
+        info0 = get_highlight_info()
+        assert info0["docStyle"] is True and info0["shadowStyle"] is True, (
+            f"Expected highlight style in document and shadowRoot, got {info0}"
+        )
+        assert info0["parentId"] == "page-heading", f"Expected chunk 0 highlight inside #page-heading, got {info0}"
+
+        # Open transcript list
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host').shadowRoot;
+                sr.getElementById('vb-btn-list').click();
+            }"""
+        )
+
+        # Click Row 2 (#p1), Row 3 (#p2), then Row 4 (#p3 — identical text to #p1)
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host').shadowRoot;
+                sr.querySelectorAll('.vb-transcript-item')[1].click();
+            }"""
+        )
+        page.wait_for_function(
+            """() => {
+                const r = Array.from(CSS.highlights?.get('voxbridge-spoken') || [])[0];
+                return r?.startContainer?.parentElement?.id === 'p1';
+            }""",
+            timeout=5000,
+        )
+
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host').shadowRoot;
+                sr.querySelectorAll('.vb-transcript-item')[2].click();
+            }"""
+        )
+        page.wait_for_function(
+            """() => {
+                const r = Array.from(CSS.highlights?.get('voxbridge-spoken') || [])[0];
+                return r?.startContainer?.parentElement?.id === 'p2';
+            }""",
+            timeout=5000,
+        )
+
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host').shadowRoot;
+                sr.querySelectorAll('.vb-transcript-item')[3].click();
+            }"""
+        )
+        page.wait_for_function(
+            """() => {
+                const r = Array.from(CSS.highlights?.get('voxbridge-spoken') || [])[0];
+                return r?.startContainer?.parentElement?.id === 'p3';
+            }""",
+            timeout=5000,
+        )
+        info_p3 = get_highlight_info()
+        assert info_p3["parentId"] == "p3", f"Expected repeated chunk 3 forward jump to hit #p3, got {info_p3}"
+
+        # Click Row 2 (#p1 — backward jump with allowBackward: true)
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host').shadowRoot;
+                sr.querySelectorAll('.vb-transcript-item')[1].click();
+            }"""
+        )
+        page.wait_for_function(
+            """() => {
+                const r = Array.from(CSS.highlights?.get('voxbridge-spoken') || [])[0];
+                return r?.startContainer?.parentElement?.id === 'p1';
+            }""",
+            timeout=5000,
+        )
+        info_back = get_highlight_info()
+        assert info_back["parentId"] == "p1", f"Expected backward jump to Row 2 to hit #p1, got {info_back}"
+
+        # Mutate #p4 inside shadowRoot -> #p4-rebuilt, wait briefly, then click Row 5
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('shadow-article').shadowRoot;
+                const oldP4 = sr.getElementById('p4');
+                const newP4 = document.createElement('p');
+                newP4.id = 'p4-rebuilt';
+                newP4.textContent = 'Dynamic paragraph placeholder before mutation.';
+                oldP4.replaceWith(newP4);
+            }"""
+        )
+        page.wait_for_timeout(120)
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host').shadowRoot;
+                sr.querySelectorAll('.vb-transcript-item')[4].click();
+            }"""
+        )
+        page.wait_for_function(
+            """() => {
+                const r = Array.from(CSS.highlights?.get('voxbridge-spoken') || [])[0];
+                return r?.startContainer?.parentElement?.id === 'p4-rebuilt';
+            }""",
+            timeout=5000,
+        )
+        info_mut = get_highlight_info()
+        assert info_mut["parentId"] == "p4-rebuilt", f"Expected lazy re-index to hit #p4-rebuilt, got {info_mut}"
+
+        # Click Stop -> clears highlight AND removes #voxbridge-highlight-style from both document and shadowRoot
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host').shadowRoot;
+                sr.getElementById('vb-btn-stop').click();
+            }"""
+        )
+        page.wait_for_timeout(150)
+        info_stopped = get_highlight_info()
+        assert info_stopped["size"] == 0, f"Expected empty CSS.highlights after Stop, got {info_stopped}"
+        assert info_stopped["docStyle"] is False, f"Expected document #voxbridge-highlight-style removed after Stop, got {info_stopped}"
+        assert info_stopped["shadowStyle"] is False, f"Expected shadowRoot #voxbridge-highlight-style removed after Stop, got {info_stopped}"
+
+        # Click Close -> unmounts #voxbridge-player-host
+        page.evaluate(
+            """() => {
+                const sr = document.getElementById('voxbridge-player-host').shadowRoot;
+                sr.getElementById('vb-btn-close').click();
+            }"""
+        )
+        page.wait_for_timeout(100)
+        host_after_close = page.evaluate("Boolean(document.getElementById('voxbridge-player-host'))")
+        assert host_after_close is False, "#vb-btn-close should unmount #voxbridge-player-host"
+
+        print("  PASS Highlighter hardening: repeated forward/back jump, shadow mutation re-index, style cleanup verified")
+    finally:
+        try:
+            ctx.unroute(target_url, handle_route)
+        except Exception:
+            pass
+        page.close()
+
+
 def check_extension_ui(ctx, ext_id: str, build_info: dict):
     options_errors = []
     options_page = ctx.new_page()
@@ -553,6 +765,7 @@ def main():
 
                     if not args.fixture:
                         check_hud_and_highlights(ctx, sw, build_info)
+                        check_highlighter_hardening(ctx, sw)
                         check_extension_ui(ctx, ext_id, build_info)
             finally:
                 ctx.close()

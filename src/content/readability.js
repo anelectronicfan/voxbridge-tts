@@ -1,52 +1,52 @@
 /**
  * Lightweight Readability-style main content extractor for "Read Whole Page".
- * Supports semantic articles, modern div/span/custom-element layouts (Google
- * Search AI Overview / AI Mode, Bing, DuckDuckGo, Yahoo), wikis & docs
- * (Wikipedia/MediaWiki, Fandom, Docusaurus, Sphinx), forums (New/Old Reddit,
- * 4chan, Hacker News), long-form reading (AO3, Substack, Medium), web-hosted
- * PDF.js text layers, and open Shadow DOM while stripping navigation, ads,
- * sidebars, citations, icon ligatures, and boilerplate.
+ * Site-specific matching, root selection, end-matter cutoffs, and exclusions
+ * live in the declarative SITE_RULES registry (src/content/site-rules.js).
  */
 
 import { resolveReadingFilters } from '../shared/constants.js';
+import {
+  EXCLUDED_TAGS,
+  LANDMARK_CHROME_TAGS,
+  FIGURE_TAGS,
+  SOCIAL_METRIC_TAGS,
+  SOCIAL_METRIC_CLASSES,
+  FIGURE_CLASSES,
+  EXCLUDED_ROLES,
+  EXCLUDED_SLOTS,
+  EXCLUDED_TESTIDS,
+  GOOGLE_AI_SELECTOR,
+  ICON_FONT_PATTERN,
+  HARD_EXCLUDED_IDS,
+  HARD_EXCLUDED_CLASSES,
+  getElementClassString,
+  getClassTokens,
+  hasClass,
+  getComposedChildren,
+  isGoogleAiMarker,
+  isExcludedRoleButton,
+  isContentFormAllowed,
+  matchSiteRules,
+} from './site-rules.js';
 
-const EXCLUDED_TAGS = new Set([
-  'SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'CANVAS',
-  'INPUT', 'SELECT', 'TEXTAREA', 'MENU', 'DIALOG', 'TEMPLATE', 'OPTION', 'DATALIST',
-  'IMG', 'AUDIO', 'VIDEO', 'SOURCE', 'TRACK', 'MAP', 'AREA', 'PROGRESS', 'METER',
-  // Embedded video & forum action/chrome custom elements
-  'VIDEO-VOYAGER',
-  'SHREDDIT-COMMENT-ACTION-ROW', 'SHREDDIT-POST-FLAIR',
-  'SHREDDIT-POST-OVERFLOW-MENU', 'SHREDDIT-POST-SHARE-BUTTON',
-  'SHREDDIT-COMMENTS-SORT-DROPDOWN', 'SHREDDIT-COMPOSER',
-  'COMMENT-BODY-HEADER',
-  'REDDIT-HEADER-LARGE', 'REDDIT-SIDEBAR-NAV',
-  'LEFT-NAV-TOP-SECTION', 'FLEX-LEFT-NAV-CONTAINER',
+const BLOCK_TAGS = new Set([
+  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DETAILS', 'DIV', 'DL', 'DT',
+  'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'HR', 'LI', 'MAIN', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TR', 'UL',
 ]);
 
-const LANDMARK_CHROME_TAGS = new Set(['NAV', 'FOOTER', 'HEADER', 'ASIDE']);
-const FIGURE_TAGS = new Set(['FIGURE', 'FIGCAPTION']);
-
-const SOCIAL_METRIC_TAGS = new Set([
-  'FACEPLATE-NUMBER', 'FACEPLATE-TIMEAGO',
-  'REEL-ACTION-BAR-VIEW-MODEL', 'LIKE-BUTTON-VIEW-MODEL', 'DISLIKE-BUTTON-VIEW-MODEL',
-  'YTD-COMMENT-ACTION-BUTTONS-RENDERER', 'YTD-COMMENT-ENGAGEMENT-BAR',
-  'YTD-MENU-RENDERER', 'YT-BUTTON-VIEW-MODEL', 'YTD-SUBSCRIBE-BUTTON-RENDERER',
+const BLOCK_ROLES = new Set([
+  'heading', 'listitem', 'paragraph', 'region', 'article', 'main', 'row',
+  'list', 'blockquote', 'term', 'definition', 'group',
 ]);
 
-const SOCIAL_METRIC_CLASSES = new Set([
-  'score', 'tagline', 'subtext', 'subline', 'comhead', 'published-time-text',
-  'ytd-comment-action-buttons-renderer',
-]);
+// Token-bounded noise pattern so obfuscated classes (e.g. "mToc3b", "cNav2d")
+// and normal words (e.g. "stock", "protocol", "card-header") are never false-matched.
+const NOISE_PATTERN =
+  /(?:^|[\s_-])(?:nav|navbar|navigation|menu|menubar|sidebar|sidenav|footer|site-footer|site-header|global-header|masthead|cookie|cookies|consent|banner|advert|advertisement|ad-slot|ad-container|adsense|promo|popup|modal|comments|comment-list|share|share-bar|social|social-links|related-posts|related-articles|breadcrumb|breadcrumbs|toc|table-of-contents|skip-link|sr-only|visually-hidden)(?:$|[\s_-])/i;
 
-const YOUTUBE_METRIC_IDS = new Set([
-  'actions', 'like-button', 'dislike-button', 'comments-button', 'share-button',
-  'remix-button', 'pivot-button', 'menu-button', 'vote-count-middle', 'action-buttons',
-  'published-time-text', 'reply-button-end', 'more-replies', 'less-replies',
-  'subscribe-button', 'sponsor-button', 'simple-box',
-]);
-
-const FIGURE_CLASSES = new Set(['thumb', 'thumbcaption', 'tmulti', 'gallery']);
+const RAW_MARKDOWN_NOISE_PATTERN =
+  /(?:\|\s*---+\s*\||\|\s*\|\s*[^|]+\s*\|\s*\||^#{2,6}\s+.*\|)/;
 
 function getReadingFilters(options = null) {
   if (typeof resolveReadingFilters === 'function') {
@@ -94,146 +94,6 @@ function getReadingFilters(options = null) {
   };
 }
 
-const EXCLUDED_ROLES = new Set([
-  'navigation', 'banner', 'contentinfo', 'complementary', 'menu', 'menubar',
-  'toolbar', 'tablist', 'dialog', 'alertdialog', 'search', 'tooltip',
-]);
-
-const EXCLUDED_SLOTS = new Set([
-  'credit-bar', 'post-flair', 'commentAvatar', 'commentMeta', 'actionRow',
-]);
-
-const EXCLUDED_TESTIDS = new Set([
-  'action-row', 'ad', 'ad-badge', 'duckassist-sources', 'duckassist-feedback',
-  'related-searches', 'sidebar', 'paywall', 'post-preview',
-]);
-
-const BLOCK_TAGS = new Set([
-  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DETAILS', 'DIV', 'DL', 'DT',
-  'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
-  'HR', 'LI', 'MAIN', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TR', 'UL',
-]);
-
-const BLOCK_ROLES = new Set([
-  'heading', 'listitem', 'paragraph', 'region', 'article', 'main', 'row',
-  'list', 'blockquote', 'term', 'definition', 'group',
-]);
-
-const GOOGLE_CHROME_IDS = new Set([
-  'searchform', 'top_nav', 'hdtb', 'hdtb-msb', 'footcnt', 'fbar', 'sfcnt',
-  'appbar', 'before-appbar', 'rhs', 'tads', 'tadsb', 'bottomads', 'botstuff',
-  'bres', 'taw', 'extrares',
-]);
-
-// Unconditional structural noise IDs (never bypassed by the 600-char heuristic)
-const HARD_EXCLUDED_IDS = new Set([
-  // MediaWiki / Fandom
-  'toc', 'catlinks', 'siteSub', 'contentSub', 'coordinates', 'mw-data-after-content',
-  'WikiaRail', 'articleComments', 'mixed-content-footer',
-  // Forums & imageboards
-  'left-sidebar-container', 'right-sidebar-container',
-  'boardNavDesktop', 'boardNavDesktopFoot', 'blotter', 'absbot',
-  // AO3 & Medium
-  'feedback', 'kudos', 'comments_placeholder', 'add_comment_placeholder',
-  'paywall-background-color',
-  // PDF.js chrome
-  'sidebarContainer', 'toolbarContainer', 'secondaryToolbar', 'findbar',
-  'loadingBar', 'errorWrapper', 'editorParamsToolbar',
-  // Search engines (Bing / DDG / Yahoo)
-  'b_header', 'b_footer', 'b_context', 'header_wrapper', 'more-results',
-  'hd', 'ft', 'right',
-]);
-
-// Unconditional structural noise class tokens (exact token match, O(1) per class)
-const HARD_EXCLUDED_CLASSES = new Set([
-  // MediaWiki / Wikipedia / Fandom
-  'mw-editsection', 'mw-editsection-bracket', 'mw-jump-link',
-  'mw-references-wrap', 'mw-cite-backlink', 'infobox', 'portable-infobox',
-  'navbox', 'vertical-navbox', 'sistersitebox', 'authority-control',
-  'reflist', 'references', 'hatnote', 'dablink', 'rellink',
-  'ambox', 'ombox', 'cmbox', 'tmbox', 'mbox-small',
-  'shortdescription', 'noprint', 'printfooter', 'catlinks', 'toc',
-  'vector-toc', 'vector-page-toolbar',
-  'page-header__meta', 'page-header__actions',
-  'page-header__categories', 'page-footer', 'fandom-sticky-header',
-  'global-navigation', 'notifications-placeholder',
-  'wds-banner-notification__container', 'WikiaRail', 'page__right-rail',
-  'mcf-wrapper', 'article-comments', 'fan-feed',
-  // Docs (Docusaurus + Sphinx / ReadTheDocs)
-  'hash-link', 'headerlink', 'viewcode-link', 'footnote-reference',
-  'theme-doc-version-badge', 'theme-doc-toc-mobile', 'table-of-contents',
-  'rst-versions',
-  // Forums & imageboards (Old Reddit, 4chan, Hacker News)
-  'side', 'midcol', 'rank', 'domain', 'flat-list',
-  'panestack-title', 'menuarea', 'morechildren', 'usertext-edit',
-  'footer-parent', 'boardBanner', 'navLinks', 'bottomCtrl', 'postInfoM',
-  'sideArrows', 'fileText', 'nameBlock', 'dateTime', 'postNum',
-  'postMenuBtn', 'backlink', 'quotelink', 'deadlink', 'pagetop', 'sitebit',
-  'yclinks', 'morelink', 'votelinks',
-  // Long-form reading (AO3, Substack, Medium)
-  'landmark', 'kudos', 'feedback', 'speechify-ignore',
-  'subscription-widget-wrap', 'subscription-widget-wrap-editor',
-  'subscribe-widget', 'captioned-button-wrap', 'paywall', 'paywall-jump',
-  'paywall-title', 'post-ufi', 'post-footer', 'post-recommendations',
-  'recommendations-list', 'recommendations', 'more-posts', 'topbar',
-  'comments-section',
-  // Search engines (Bing, DuckDuckGo, Yahoo)
-  'b_ad', 'b_adTop', 'b_adBottom', 'sb_adTA', 'b_pag', 'b_rs', 'b_bop',
-  'b_magellan', 'b_attribution', 'gs_cit', 'results--ads', 'result--ad',
-  'module--about', 'searchSuperTop', 'searchCenterTopAds',
-  'searchCenterBottomAds', 'searchCenterFooter', 'compPagination',
-  'searchRightTop', 'searchRightMiddle', 'searchRightBottom', 'AlsoTry',
-  // PDF.js
-  'toolbar', 'findbar', 'secondaryToolbar', 'annotationLayer',
-  'endOfContent', 'hiddenCopyElement',
-]);
-
-const GOOGLE_AI_SELECTOR =
-  '[data-subtree="aimc"], [data-subtree="aimfl"], #m-x-content, [data-mcpr], [data-aim="1"], [data-attrid="wa:/description"]';
-
-// Token-bounded noise pattern so obfuscated classes (e.g. "mToc3b", "cNav2d")
-// and normal words (e.g. "stock", "protocol", "card-header") are never false-matched.
-const NOISE_PATTERN =
-  /(?:^|[\s_-])(?:nav|navbar|navigation|menu|menubar|sidebar|sidenav|footer|site-footer|site-header|global-header|masthead|cookie|cookies|consent|banner|advert|advertisement|ad-slot|ad-container|adsense|promo|popup|modal|comments|comment-list|share|share-bar|social|social-links|related-posts|related-articles|breadcrumb|breadcrumbs|toc|table-of-contents|skip-link|sr-only|visually-hidden)(?:$|[\s_-])/i;
-
-const ICON_FONT_PATTERN =
-  /\b(google\s*symbols|material\s*icons|material\s*symbols|font\s*awesome|fontawesome|icomoon|ionicons|glyphicons|feather|remixicon|codicon)\b/i;
-
-const RAW_MARKDOWN_NOISE_PATTERN =
-  /(?:\|\s*---+\s*\||\|\s*\|\s*[^|]+\s*\|\s*\||^#{2,6}\s+.*\|)/;
-
-const INLINE_ENTITY_TAGS = new Set([
-  'SPAN', 'A', 'B', 'STRONG', 'EM', 'I', 'MARK', 'U', 'ABBR', 'CITE',
-]);
-
-const UI_BUTTON_LABEL_PATTERN =
-  /^(?:show\s+(?:more|less|all)|see\s+(?:more|less|all)|read\s+more|view\s+(?:more|all|related\s+links?)|listen|copy(?:\s+link)?|share|more(?:\s+options)?|close|dismiss|cancel|submit|(?:send\s+)?feedback|thumbs?\s*(?:up|down)|helpful|not\s+helpful|like|dislike|reply|link|menu|options|settings|learn\s+more|export|save|skip|collapse|expand|sign\s+in|log\s+in|subscribe|follow)$/i;
-
-const UI_BUTTON_ARIA_PATTERN =
-  /\b(?:view\s+related\s+links?|citation|more\s+options|open\s+menu|close|dismiss|feedback|thumbs?\s*(?:up|down)|copy|share|listen|show\s+(?:more|less|all)|collapse|expand)\b/i;
-
-const WIKI_END_MATTER_HEADINGS =
-  /^(?:see\s+also|notes|references|notes\s+and\s+references|citations|bibliography|further\s+reading|external\s+links|works\s+cited|footnotes)$/i;
-
-const YOUTUBE_METRIC_NOISE_LINE =
-  /^(?:(?:\d[\d.,]*\s*[KMB]?)|(?:save|share|remix|like|dislike|subscribe|subscribed|reply|replies|comments?|sort\s+by|add\s+a\s+comment(?:\.\.\.|…)?|top\s+comments|newest\s+first|show\s+more|read\s+more)|(?:\d+\s+(?:sec(?:ond)?|min(?:ute)?|hour|day|week|month|year)s?\s+ago(?:\s*\(edited\))?)|(?:\d[\d.,]*\s*[KMB]?\s+(?:repl(?:y|ies)|likes?|comments?)))$/i;
-
-function getElementClassString(el) {
-  if (!el || el.nodeType !== 1) return '';
-  if (typeof el.className === 'string') return el.className;
-  return el.getAttribute?.('class') || '';
-}
-
-function getClassTokens(el) {
-  const cls = getElementClassString(el).trim();
-  return cls ? cls.split(/\s+/) : [];
-}
-
-function hasClass(el, name) {
-  const tokens = getClassTokens(el);
-  return tokens.includes(name);
-}
-
 function getComputedStyleCached(el, cache) {
   if (!el || el.nodeType !== 1) return null;
   if (cache && cache.has(el)) return cache.get(el);
@@ -245,21 +105,6 @@ function getComputedStyleCached(el, cache) {
   }
   if (cache) cache.set(el, style);
   return style;
-}
-
-function getComposedChildren(node) {
-  if (!node) return [];
-  if (node.nodeType === 1) {
-    if (node.id === 'voxbridge-player-host' || node.id === 'voxbridge-section-overlay') return [];
-    if (node.tagName === 'SLOT' && typeof node.assignedNodes === 'function') {
-      const assigned = node.assignedNodes({ flatten: true });
-      if (assigned && assigned.length > 0) return assigned;
-    }
-    if (node.shadowRoot) {
-      return Array.from(node.shadowRoot.childNodes);
-    }
-  }
-  return node.childNodes ? Array.from(node.childNodes) : [];
 }
 
 function getComposedParent(node) {
@@ -307,178 +152,15 @@ function lowestCommonComposedAncestor(a, b) {
   return document.body;
 }
 
-function getPageHostAndPath() {
-  try {
-    return {
-      host: window.location?.hostname || '',
-      path: window.location?.pathname || '',
-    };
-  } catch {
-    return { host: '', path: '' };
-  }
-}
-
-function isGoogleSearchPage() {
-  const { host, path } = getPageHostAndPath();
-  return /(^|\.)google\.[a-z.]+$/i.test(host) && /^\/search\b/i.test(path);
-}
-
-function isBingSearchPage() {
-  const { host } = getPageHostAndPath();
-  return /(^|\.)bing\.com$/i.test(host);
-}
-
-function isDuckDuckGoPage() {
-  const { host } = getPageHostAndPath();
-  return /(^|\.)duckduckgo\.com$/i.test(host);
-}
-
-function isYahooSearchPage() {
-  const { host } = getPageHostAndPath();
-  return /(^|\.)search\.yahoo\.com$/i.test(host);
-}
-
-function isYouTubePage() {
-  const { host } = getPageHostAndPath();
-  return /(^|\.)youtube\.com$/i.test(host);
-}
-
-function isYouTubeShortsPage() {
-  const { host, path } = getPageHostAndPath();
-  return /(^|\.)youtube\.com$/i.test(host) && /^\/shorts\b/i.test(path);
-}
-
-function isGoogleAiMarker(el) {
-  if (!el || el.nodeType !== 1 || typeof el.matches !== 'function') return false;
-  try {
-    return el.matches(GOOGLE_AI_SELECTOR);
-  } catch {
-    return false;
-  }
-}
-
-function isContentFormWrapper(el) {
-  if (!el || el.tagName !== 'FORM') return false;
-  // 4chan wraps the entire board/thread inside form#delform
-  if (el.id === 'delform' || el.getAttribute('name') === 'delform') return true;
-  // Old Reddit wraps every rendered post & comment body inside form.usertext
-  if (hasClass(el, 'usertext') && !hasClass(el, 'cloneable')) {
-    if (typeof el.querySelector === 'function' && el.querySelector('.usertext-body')) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function isExcludedRoleButton(el) {
-  if (!el || el.nodeType !== 1) return true;
-  const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-  if (txt.length >= 220) return false;
-  // Empty or icon/symbol-only buttons (no letters or digits)
-  if (!txt || !/[A-Za-z0-9\u00C0-\u024F\u0370-\u052F\u0590-\u06FF\u3040-\u9FFF\uAC00-\uD7AF]/.test(txt)) {
-    return true;
-  }
-  // Block/container UI buttons (e.g., <div role="button">Show more</div>)
-  if (!INLINE_ENTITY_TAGS.has(el.tagName)) return true;
-  // Inline UI controls, menu triggers, citation counters, or action chips
-  const hasPopup = (el.getAttribute('aria-haspopup') || '').toLowerCase();
-  if (hasPopup === 'menu' || hasPopup === 'listbox' || hasPopup === 'true') return true;
-  if (UI_BUTTON_LABEL_PATTERN.test(txt)) return true;
-  if (/^(?:\[\d+\]|\+?\d+)$/.test(txt)) return true;
-  const ariaLabel = (el.getAttribute('aria-label') || '').trim();
-  if (ariaLabel && UI_BUTTON_ARIA_PATTERN.test(ariaLabel)) return true;
-  return false;
-}
-
-function getSpacedText(node, limit = 360) {
-  const parts = [];
-  let len = 0;
-  const walk = (n) => {
-    if (!n || len > limit) return;
-    if (n.nodeType === 3) {
-      const t = (n.nodeValue || '').replace(/\s+/g, ' ').trim();
-      if (t) {
-        parts.push(t);
-        len += t.length + 1;
-      }
-      return;
-    }
-    if (n.nodeType === 1) {
-      for (const c of getComposedChildren(n)) {
-        walk(c);
-        if (len > limit) return;
-      }
-    }
-  };
-  walk(node);
-  return parts.join(' ').trim();
-}
-
-function isEmbeddedYoutubeCard(el, root = null) {
-  if (!el || el.nodeType !== 1) return false;
-  if (
-    el === root ||
-    isGoogleAiMarker(el) ||
-    el.id === 'rcnt' ||
-    el.id === 'center_col' ||
-    el.id === 'main' ||
-    el.id === 'search' ||
-    el.id === 'rso'
-  ) {
-    return false;
-  }
-
-  const surl = el.getAttribute('data-surl') || el.getAttribute('data-curl') || el.getAttribute('data-lpage') || '';
-  if (/youtube\.com|youtu\.be/i.test(surl)) return true;
-
-  const txt = getSpacedText(el, 340);
-  if (!txt || txt.length > 320) return false;
-
-  const hasViews = /\b[\d.,]+\s*[KMB]?\s+views\b/i.test(txt);
-  const hasAgo = /\b\d+\s+(?:sec(?:ond)?|min(?:ute)?|hour|day|week|month|year)s?\s+ago\b/i.test(txt);
-  const hasViewsAgo = hasViews && hasAgo;
-  const hasYoutubeLabel = /\bYouTube\b/i.test(txt);
-
-  if (el.tagName === 'A') {
-    const href = el.getAttribute('href') || '';
-    if (/youtube\.com\/(?:watch|shorts)|youtu\.be\//i.test(href)) {
-      if (hasViews || hasYoutubeLabel || hasAgo) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  // Standalone compact video metadata lines (fallback if card wasn't wrapped in one small div)
-  if (txt.length <= 90) {
-    if (/^[\d.,]+\s*[KMB]?\s+views\s*[·•|\-]\s*.*?\bago$/i.test(txt)) return true;
-    if (/^YouTube\s*[·•|\-]\s*[^.?!]{1,70}$/i.test(txt)) return true;
-  }
-
-  // Compact video card container inside Google AI Overview / SERP (even without <video-voyager>)
-  if (el.tagName !== 'P' && !hasClass(el, 'Y3BBE')) {
-    if (hasViewsAgo && hasYoutubeLabel) {
-      return true;
-    }
-    if (typeof el.querySelectorAll === 'function') {
-      const links = Array.from(el.querySelectorAll('a'));
-      const hasYoutubeWatchLink = links.some((a) =>
-        /youtube\.com\/(?:watch|shorts)|youtu\.be\//i.test(a.getAttribute('href') || '')
-      );
-      if (hasYoutubeWatchLink && (hasViews || hasYoutubeLabel || hasAgo)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+function hasRuleId(activeRules, id) {
+  return Array.isArray(activeRules) && activeRules.some((r) => r.id === id);
 }
 
 function isElementExcluded(
   el,
   {
     isGoogleSearch = false,
-    isYouTube = false,
+    activeRules = null,
     root = null,
     explicitSection = false,
     filters = null,
@@ -489,27 +171,11 @@ function isElementExcluded(
   if (EXCLUDED_TAGS.has(el.tagName)) return true;
 
   const activeFilters = filters || getReadingFilters();
+  const rules = activeRules || matchSiteRules(document);
 
-  if (el.tagName === 'BUTTON' && !activeFilters.includeUiControls) {
-    return true;
-  }
-
-  if (FIGURE_TAGS.has(el.tagName) && activeFilters.stripFiguresAndCaptions) {
-    return true;
-  }
-
+  if (el.tagName === 'BUTTON' && !activeFilters.includeUiControls) return true;
+  if (FIGURE_TAGS.has(el.tagName) && activeFilters.stripFiguresAndCaptions) return true;
   if (SOCIAL_METRIC_TAGS.has(el.tagName) && activeFilters.stripSocialMetrics && !activeFilters.includeUiControls) {
-    return true;
-  }
-
-  // Skip inactive virtualized YouTube Shorts when an active Short exists
-  if (
-    isYouTube &&
-    el.tagName === 'YTD-REEL-VIDEO-RENDERER' &&
-    el !== root &&
-    el.getAttribute('is-active') === null &&
-    el.parentElement?.querySelector?.('ytd-reel-video-renderer[is-active]')
-  ) {
     return true;
   }
 
@@ -517,16 +183,12 @@ function isElementExcluded(
     return true;
   }
 
-  if (el.tagName === 'FORM' && !isContentFormWrapper(el)) {
+  if (el.tagName === 'FORM' && !isContentFormAllowed(el)) {
     return true;
   }
 
-  if (el !== root && el.id) {
-    if (!explicitSection && HARD_EXCLUDED_IDS.has(el.id)) return true;
-    if (isGoogleSearch && GOOGLE_CHROME_IDS.has(el.id)) return true;
-    if (isYouTube && activeFilters.stripSocialMetrics && !activeFilters.includeUiControls && YOUTUBE_METRIC_IDS.has(el.id)) {
-      return true;
-    }
+  if (el !== root && el.id && !explicitSection && HARD_EXCLUDED_IDS.has(el.id)) {
+    return true;
   }
 
   const slotAttr = el.getAttribute('slot');
@@ -545,10 +207,6 @@ function isElementExcluded(
     return true;
   }
 
-  if (isGoogleSearch && isEmbeddedYoutubeCard(el, root)) {
-    return true;
-  }
-
   const role = (el.getAttribute('role') || '').toLowerCase();
   if (role) {
     if (role === 'complementary') {
@@ -562,35 +220,37 @@ function isElementExcluded(
     }
   }
 
-  if (el !== root) {
-    const tokens = getClassTokens(el);
-    if (tokens.length > 0) {
-      for (const tok of tokens) {
-        if (!explicitSection && HARD_EXCLUDED_CLASSES.has(tok)) return true;
-        if (activeFilters.stripFiguresAndCaptions && FIGURE_CLASSES.has(tok)) return true;
-        if (activeFilters.stripSocialMetrics && !activeFilters.includeUiControls && SOCIAL_METRIC_CLASSES.has(tok)) {
-          return true;
-        }
-      }
-      // Tag-specific / compound hard exclusions
-      if (el.tagName === 'SUP' && tokens.includes('reference')) return true;
-      if (el.tagName === 'TABLE' && tokens.includes('metadata')) return true;
-      if (el.tagName === 'DL' && tokens.includes('work') && tokens.includes('meta')) return true;
-      if (tokens.includes('dd') && tokens.includes('Ad')) return true;
-      if (tokens.includes('reply') && !tokens.includes('post') && (el.textContent || '').trim().length < 24 && !activeFilters.includeUiControls) {
+  const tokens = el !== root ? getClassTokens(el) : [];
+  if (el !== root && tokens.length > 0) {
+    for (const tok of tokens) {
+      if (!explicitSection && HARD_EXCLUDED_CLASSES.has(tok)) return true;
+      if (activeFilters.stripFiguresAndCaptions && FIGURE_CLASSES.has(tok)) return true;
+      if (activeFilters.stripSocialMetrics && !activeFilters.includeUiControls && SOCIAL_METRIC_CLASSES.has(tok)) {
         return true;
       }
-      if (tokens.includes('summary')) {
-        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-        const isChanContext =
-          root && (root.id === 'delform' || hasClass(root, 'board') || hasClass(root, 'thread'));
-        if (
-          /\b(?:replies?|posts?|images?)\b[\s\S]*\bomitted\b/i.test(txt) ||
-          (isChanContext && txt.length < 180)
-        ) {
-          return true;
-        }
-      }
+    }
+    if (el.tagName === 'SUP' && tokens.includes('reference')) return true;
+    if (el.tagName === 'TABLE' && tokens.includes('metadata')) return true;
+    if (
+      tokens.includes('reply') &&
+      !tokens.includes('post') &&
+      (el.textContent || '').trim().length < 24 &&
+      !activeFilters.includeUiControls
+    ) {
+      return true;
+    }
+  }
+
+  const ruleCtx = {
+    root,
+    explicitSection,
+    filters: activeFilters,
+    tokens,
+    isGoogleSearch,
+  };
+  for (const rule of rules) {
+    if (typeof rule.isExcluded === 'function' && rule.isExcluded(el, ruleCtx)) {
+      return true;
     }
   }
 
@@ -780,21 +440,22 @@ function getCleanTextLength(root, styleCache, isGoogleSearch, limit = Infinity, 
   return len;
 }
 
-function findGoogleAiContainer(styleCache) {
+function findGoogleAiContainer(styleCache, activeRules = null) {
   const body = document.body;
   if (!body) return null;
+  const rules = activeRules || matchSiteRules(document);
 
   const marked = querySelectorAllDeep(body, GOOGLE_AI_SELECTOR).filter(
     (el) =>
       el !== body &&
       el.id !== 'rcnt' &&
       el.id !== 'main' &&
-      !isElementExcluded(el, { isGoogleSearch: true }) &&
+      !isElementExcluded(el, { isGoogleSearch: true, activeRules: rules }) &&
       isElementChainVisible(el, body, styleCache)
   );
 
   const validMarked = marked.filter(
-    (el) => getCleanTextLength(el, styleCache, true, 120) >= 60
+    (el) => getCleanTextLength(el, styleCache, true, 120, { activeRules: rules }) >= 60
   );
   if (validMarked.length > 0) {
     const outermost = validMarked.find(
@@ -812,7 +473,7 @@ function findGoogleAiContainer(styleCache) {
     let cur = getComposedParent(h);
     let bestWrapper = null;
     while (cur && cur !== body && cur.id !== 'rcnt' && cur.id !== 'center_col' && cur.id !== 'main') {
-      const cleanLen = getCleanTextLength(cur, styleCache, true, 180);
+      const cleanLen = getCleanTextLength(cur, styleCache, true, 180, { activeRules: rules });
       if (cleanLen >= 100) {
         bestWrapper = cur;
         break;
@@ -836,9 +497,10 @@ function isCandidateTag(el) {
   return role === 'main' || role === 'article' || role === 'region';
 }
 
-function findBestScoredRoot(styleCache, isGoogleSearch) {
+function findBestScoredRoot(styleCache, isGoogleSearch, activeRules = null) {
   const body = document.body;
   if (!body) return document.documentElement;
+  const rules = activeRules || matchSiteRules(document);
 
   let bestEl = null;
   let bestScore = -Infinity;
@@ -860,7 +522,7 @@ function findBestScoredRoot(styleCache, isGoogleSearch) {
 
     if (node.nodeType !== 1) return { totalLen: 0, linkLen: 0, pLen: 0 };
     if (node !== body) {
-      if (isElementExcluded(node, { isGoogleSearch })) {
+      if (isElementExcluded(node, { isGoogleSearch, activeRules: rules })) {
         return { totalLen: 0, linkLen: 0, pLen: 0 };
       }
       if (!isElementVisible(node, styleCache)) {
@@ -927,11 +589,12 @@ function findBestScoredRoot(styleCache, isGoogleSearch) {
   return bestScore > 15 && bestEl ? bestEl : body;
 }
 
-function pickFirstValidRoot(candidates, styleCache, isGoogleSearch = false, minLen = 60) {
+function pickFirstValidRoot(candidates, styleCache, isGoogleSearch = false, minLen = 60, activeRules = null) {
+  const rules = activeRules || matchSiteRules(document);
   for (const el of candidates) {
     if (!el) continue;
     if (!isElementChainVisible(el, document.body, styleCache)) continue;
-    if (getCleanTextLength(el, styleCache, isGoogleSearch, minLen + 40) >= minLen) {
+    if (getCleanTextLength(el, styleCache, isGoogleSearch, minLen + 40, { activeRules: rules }) >= minLen) {
       return el;
     }
   }
@@ -939,140 +602,46 @@ function pickFirstValidRoot(candidates, styleCache, isGoogleSearch = false, minL
 }
 
 export function findMainContentRoot(styleCache = new WeakMap()) {
-  const isGoogleSearch = isGoogleSearchPage();
+  const activeRules = matchSiteRules(document);
+  const isGoogleSearch = hasRuleId(activeRules, 'google-search');
 
-  // 1. Google Search & AI Mode
-  if (isGoogleSearch) {
-    const aiContainer = findGoogleAiContainer(styleCache);
-    let root = pickFirstValidRoot(
-      [
-        document.getElementById('rcnt'),
-        document.getElementById('center_col'),
-        document.querySelector('main, [role="main"]'),
-        document.getElementById('main'),
-      ],
-      styleCache,
-      true,
-      80
-    );
+  const helpers = {
+    doc: document,
+    styleCache,
+    pickFirstValidRoot: (cands, cache, isG, minLen) =>
+      pickFirstValidRoot(cands, cache, isG, minLen, activeRules),
+    findGoogleAiContainer: (cache) => findGoogleAiContainer(cache, activeRules),
+    findBestScoredRoot: (cache, isG) => findBestScoredRoot(cache, isG, activeRules),
+    containsComposed,
+    lowestCommonComposedAncestor,
+    getCleanTextLength: (root, cache, isG, limit, extraOpts) =>
+      getCleanTextLength(root, cache, isG, limit, { activeRules, ...extraOpts }),
+  };
 
-    if (!root) {
-      root = findBestScoredRoot(styleCache, true);
+  for (const rule of activeRules) {
+    if (typeof rule.findRoot === 'function') {
+      const chosen = rule.findRoot(helpers);
+      if (chosen) return chosen;
+    } else if (Array.isArray(rule.rootSelectors) && rule.rootSelectors.length > 0) {
+      const candidates = rule.rootSelectors.map((sel) => {
+        try {
+          return document.querySelector(sel);
+        } catch {
+          return null;
+        }
+      });
+      const chosen = pickFirstValidRoot(
+        candidates,
+        styleCache,
+        isGoogleSearch,
+        rule.minRootChars || 60,
+        activeRules
+      );
+      if (chosen) return chosen;
     }
-
-    if (aiContainer && !containsComposed(root, aiContainer)) {
-      const lca = lowestCommonComposedAncestor(root, aiContainer);
-      if (lca && lca !== document.documentElement) {
-        root = lca;
-      } else {
-        root = aiContainer;
-      }
-    }
-
-    return root || document.body;
   }
 
-  // 2. Other Search Engines (Bing, DuckDuckGo, Yahoo)
-  if (isBingSearchPage()) {
-    const bingRoot = pickFirstValidRoot(
-      [document.getElementById('b_results'), document.querySelector('main')],
-      styleCache,
-      false,
-      60
-    );
-    if (bingRoot) return bingRoot;
-  }
-
-  if (isDuckDuckGoPage()) {
-    const ddgRoot = pickFirstValidRoot(
-      [document.querySelector('section[data-testid="mainline"]'), document.getElementById('links')],
-      styleCache,
-      false,
-      60
-    );
-    if (ddgRoot) return ddgRoot;
-  }
-
-  if (isYahooSearchPage()) {
-    const yahooRoot = pickFirstValidRoot(
-      [document.getElementById('web'), document.getElementById('main')],
-      styleCache,
-      false,
-      60
-    );
-    if (yahooRoot) return yahooRoot;
-  }
-
-  // 3. PDF.js multi-page viewer
-  const pdfViewer = document.getElementById('viewer');
-  if (pdfViewer && (hasClass(pdfViewer, 'pdfViewer') || pdfViewer.querySelector('.textLayer'))) {
-    const chosen = pickFirstValidRoot([pdfViewer], styleCache, false, 30);
-    if (chosen) return chosen;
-  }
-
-  // 4. AO3 (#workskin)
-  const ao3Workskin = document.getElementById('workskin');
-  if (ao3Workskin) {
-    const chosen = pickFirstValidRoot([ao3Workskin], styleCache, false, 60);
-    if (chosen) return chosen;
-  }
-
-  // 5. MediaWiki / Wikipedia / Fandom (.mw-parser-output)
-  const mwOutput = document.querySelector('.mw-parser-output');
-  if (mwOutput) {
-    const chosen = pickFirstValidRoot([mwOutput], styleCache, false, 60);
-    if (chosen) return chosen;
-  }
-
-  // 6. 4chan (form#delform > .board / .thread)
-  const delform = document.getElementById('delform');
-  if (delform) {
-    const threads = delform.querySelectorAll('.thread');
-    const board = delform.querySelector('.board');
-    const candidates =
-      threads.length > 1
-        ? [board, delform]
-        : [threads[0], board, delform];
-    const chanRoot = pickFirstValidRoot(candidates, styleCache, false, 40);
-    if (chanRoot) return chanRoot;
-  }
-
-  // 7. Hacker News (table#hnmain > tr#bigbox)
-  const hnMain = document.getElementById('hnmain');
-  if (hnMain) {
-    const hnRoot = pickFirstValidRoot(
-      [document.getElementById('bigbox'), hnMain],
-      styleCache,
-      false,
-      40
-    );
-    if (hnRoot) return hnRoot;
-  }
-
-  // 8. New Reddit (<main id="main-content"> enclosing post + comment tree)
-  const redditMain = document.getElementById('main-content');
-  if (redditMain && redditMain.querySelector('shreddit-post, shreddit-comment-tree')) {
-    const chosen = pickFirstValidRoot([redditMain], styleCache, false, 60);
-    if (chosen) return chosen;
-  }
-
-  // 9. YouTube Shorts (ytd-shorts / #shorts-container / #anchored-panel)
-  if (isYouTubeShortsPage()) {
-    const ytShortsRoot = pickFirstValidRoot(
-      [
-        document.querySelector('ytd-shorts'),
-        document.getElementById('shorts-container'),
-        document.getElementById('anchored-panel'),
-        document.querySelector('ytd-reel-video-renderer[is-active]'),
-      ],
-      styleCache,
-      false,
-      20
-    );
-    if (ytShortsRoot) return ytShortsRoot;
-  }
-
-  return findBestScoredRoot(styleCache, false);
+  return findBestScoredRoot(styleCache, false, activeRules);
 }
 
 function truncateSectionLabel(label, maxLen = 24) {
@@ -1205,6 +774,9 @@ function classifySectionContainer(el) {
  */
 export function resolveSectionFromTarget(targetEl, styleCache = new WeakMap()) {
   const body = document.body;
+  const activeRules = matchSiteRules(document);
+  const isGoogleSearch = hasRuleId(activeRules, 'google-search');
+
   if (!targetEl) {
     const mainRoot = findMainContentRoot(styleCache);
     return {
@@ -1228,7 +800,10 @@ export function resolveSectionFromTarget(targetEl, styleCache = new WeakMap()) {
         };
       }
       if (!fallbackBlock && isBlockElement(cur, styleCache)) {
-        const len = getCleanTextLength(cur, styleCache, isGoogleSearchPage(), 40, { explicitSection: true });
+        const len = getCleanTextLength(cur, styleCache, isGoogleSearch, 40, {
+          activeRules,
+          explicitSection: true,
+        });
         if (len >= 20) {
           fallbackBlock = cur;
         }
@@ -1260,8 +835,8 @@ export function detectPageSections(styleCache = new WeakMap(), options = {}) {
   const body = document.body;
   if (!body) return [];
 
-  const isGoogleSearch = isGoogleSearchPage();
-  const isYouTube = isYouTubePage();
+  const activeRules = matchSiteRules(document);
+  const isGoogleSearch = hasRuleId(activeRules, 'google-search');
   const filters = getReadingFilters(options);
   const sections = [];
   const seenElements = new Set();
@@ -1274,7 +849,7 @@ export function detectPageSections(styleCache = new WeakMap(), options = {}) {
 
     const minChars = kind === 'nav' || kind === 'sidebar' ? 12 : 20;
     const len = getCleanTextLength(el, styleCache, isGoogleSearch, minChars + 10, {
-      isYouTube,
+      activeRules,
       explicitSection: kind !== 'main',
       filters,
     });
@@ -1290,30 +865,25 @@ export function detectPageSections(styleCache = new WeakMap(), options = {}) {
     });
   };
 
-  // 1. Primary / Main section (with site-aware splits for Shorts, 4chan multi-thread, Reddit)
-  if (isYouTubeShortsPage()) {
-    const activeShort =
-      document.querySelector('ytd-reel-video-renderer[is-active]') ||
-      document.querySelector('ytd-reel-video-renderer') ||
-      document.getElementById('shorts-container');
-    if (activeShort) tryAdd(activeShort, 'main', 'Short Info');
-    const anchoredPanel = document.getElementById('anchored-panel') || document.querySelector('.anchored-panel');
-    if (anchoredPanel) tryAdd(anchoredPanel, 'comments', 'Comments');
-  } else {
+  // 1. Primary / Main section (delegated to matched site rules when specialized)
+  let handledPrimary = false;
+  for (const rule of activeRules) {
+    if (typeof rule.collectPrimarySections === 'function') {
+      handledPrimary = Boolean(rule.collectPrimarySections({ doc: document, tryAdd }));
+      if (handledPrimary) break;
+    }
+  }
+  if (!handledPrimary) {
     const mainRoot = findMainContentRoot(styleCache);
     if (mainRoot && mainRoot !== body) {
       tryAdd(mainRoot, 'main');
     }
   }
 
-  // 4chan board index: expose individual visible threads alongside All Threads
-  const delform = document.getElementById('delform');
-  if (delform) {
-    const threads = Array.from(delform.querySelectorAll('.thread'));
-    if (threads.length > 1) {
-      for (const th of threads.slice(0, 3)) {
-        tryAdd(th, 'thread');
-      }
+  // Site-specific extra sections (e.g., individual 4chan threads alongside All Threads)
+  for (const rule of activeRules) {
+    if (typeof rule.collectExtraSections === 'function') {
+      rule.collectExtraSections({ doc: document, tryAdd });
     }
   }
 
@@ -1346,8 +916,9 @@ export function detectPageSections(styleCache = new WeakMap(), options = {}) {
   ];
   for (const el of querySelectorAllDeep(body, navSelectors.join(', '))) {
     if (sections.length >= 8) break;
-    // Skip tiny breadcrumb/pagination navs
-    const alreadyCovered = sections.some((s) => s.kind === 'nav' && (containsComposed(s.element, el) || containsComposed(el, s.element)));
+    const alreadyCovered = sections.some(
+      (s) => s.kind === 'nav' && (containsComposed(s.element, el) || containsComposed(el, s.element))
+    );
     if (alreadyCovered) continue;
     tryAdd(el, 'nav');
   }
@@ -1364,7 +935,9 @@ export function detectPageSections(styleCache = new WeakMap(), options = {}) {
   for (const el of querySelectorAllDeep(body, sidebarSelectors.join(', '))) {
     if (sections.length >= 8) break;
     if (isGoogleSearch && el.getAttribute?.('data-subtree') === 'aimhl') continue;
-    const alreadyCovered = sections.some((s) => s.kind === 'sidebar' && (containsComposed(s.element, el) || containsComposed(el, s.element)));
+    const alreadyCovered = sections.some(
+      (s) => s.kind === 'sidebar' && (containsComposed(s.element, el) || containsComposed(el, s.element))
+    );
     if (alreadyCovered) continue;
     tryAdd(el, 'sidebar');
   }
@@ -1388,13 +961,18 @@ function isSiteLogoOrSidebarH1(h1) {
   return false;
 }
 
-function findFirstVisibleH1(scope, styleCache, { checkExcludedAncestors = false, skipChromeH1 = false, isGoogleSearch = false } = {}) {
+function findFirstVisibleH1(
+  scope,
+  styleCache,
+  { checkExcludedAncestors = false, skipChromeH1 = false, isGoogleSearch = false, activeRules = null } = {}
+) {
+  const rules = activeRules || matchSiteRules(document);
   const headings = querySelectorAllDeep(scope, 'h1');
   for (const h1 of headings) {
-    if (isElementExcluded(h1, { isGoogleSearch }) || !isElementChainVisible(h1, scope, styleCache)) {
+    if (isElementExcluded(h1, { isGoogleSearch, activeRules: rules }) || !isElementChainVisible(h1, scope, styleCache)) {
       continue;
     }
-    if (checkExcludedAncestors && hasExcludedAncestor(h1, scope, { isGoogleSearch, root: scope })) {
+    if (checkExcludedAncestors && hasExcludedAncestor(h1, scope, { isGoogleSearch, activeRules: rules, root: scope })) {
       continue;
     }
     if (skipChromeH1 && isSiteLogoOrSidebarH1(h1)) {
@@ -1406,11 +984,12 @@ function findFirstVisibleH1(scope, styleCache, { checkExcludedAncestors = false,
   return '';
 }
 
-function rootStartsWithHeading(root, styleCache, { isGoogleSearch = false } = {}) {
+function rootStartsWithHeading(root, styleCache, { isGoogleSearch = false, activeRules = null } = {}) {
+  const rules = activeRules || matchSiteRules(document);
   const headings = querySelectorAllDeep(root, 'h1, h2, h3, [role="heading"], .titleline, .subject');
   for (const h of headings) {
-    if (isElementExcluded(h, { isGoogleSearch, root })) continue;
-    if (hasExcludedAncestor(h, root, { isGoogleSearch, root })) continue;
+    if (isElementExcluded(h, { isGoogleSearch, activeRules: rules, root })) continue;
+    if (hasExcludedAncestor(h, root, { isGoogleSearch, activeRules: rules, root })) continue;
     if (!isElementChainVisible(h, root, styleCache)) continue;
     const text = (h.innerText || h.textContent || '').replace(/\s+/g, ' ').trim();
     if (text.length >= 2) return true;
@@ -1437,45 +1016,27 @@ function extractCleanElementText(el, styleCache, isGoogleSearch, extraOpts = {})
   return parts.join('').replace(/\s+/g, ' ').trim();
 }
 
-function isWikipediaEndMatterHeading(el, styleCache, isGoogleSearch, extraOpts = {}) {
-  if (!el || el.nodeType !== 1) return false;
-  let headingEl = null;
-  if (el.tagName === 'H2') {
-    headingEl = el;
-  } else if (
-    hasClass(el, 'mw-heading2') ||
-    (hasClass(el, 'mw-heading') && typeof el.querySelector === 'function' && el.querySelector('h2'))
-  ) {
-    headingEl = el.querySelector('h2') || el;
-  }
-  if (!headingEl) return false;
-  const headingText = extractCleanElementText(headingEl, styleCache, isGoogleSearch, extraOpts);
-  return Boolean(headingText && WIKI_END_MATTER_HEADINGS.test(headingText));
-}
-
 export function extractReadableFromRoot(root, options = {}) {
   const styleCache = options.styleCache || new WeakMap();
-  const isGoogleSearch = isGoogleSearchPage();
-  const isYouTube = isYouTubePage();
+  const activeRules = matchSiteRules(document);
+  const isGoogleSearch = hasRuleId(activeRules, 'google-search');
+  const skipDocTitleFallback = activeRules.some((r) => r.skipDocumentTitleFallback);
   const explicitSection = Boolean(options.explicitSection);
   const filters = getReadingFilters(options);
-  const excludeOpts = { isGoogleSearch, isYouTube, root, explicitSection, filters };
+  const excludeOpts = { isGoogleSearch, activeRules, root, explicitSection, filters };
 
   if (!root) {
     return { text: '', root: document.body };
   }
 
-  const isMediaWikiRoot =
-    !explicitSection &&
-    (hasClass(root, 'mw-parser-output') ||
-      Boolean(typeof root?.querySelector === 'function' && root.querySelector('.mw-parser-output')));
   const blocks = [];
 
   if (!explicitSection) {
     const rootHasExtractedH1 = Boolean(
-      findFirstVisibleH1(root, styleCache, { checkExcludedAncestors: true, isGoogleSearch })
+      findFirstVisibleH1(root, styleCache, { checkExcludedAncestors: true, isGoogleSearch, activeRules })
     );
-    const rootHasAnyHeading = rootHasExtractedH1 || rootStartsWithHeading(root, styleCache, { isGoogleSearch });
+    const rootHasAnyHeading =
+      rootHasExtractedH1 || rootStartsWithHeading(root, styleCache, { isGoogleSearch, activeRules });
 
     let titleToPrepend = '';
     const firstHeading = document.getElementById('firstHeading');
@@ -1487,6 +1048,7 @@ export function extractReadableFromRoot(root, options = {}) {
         checkExcludedAncestors: false,
         skipChromeH1: true,
         isGoogleSearch,
+        activeRules,
       });
     }
     if (!titleToPrepend && !rootHasAnyHeading) {
@@ -1494,12 +1056,13 @@ export function extractReadableFromRoot(root, options = {}) {
         checkExcludedAncestors: false,
         skipChromeH1: true,
         isGoogleSearch,
+        activeRules,
       });
     }
 
     if (titleToPrepend && !rootHasExtractedH1) {
       blocks.push(titleToPrepend);
-    } else if (!titleToPrepend && !isGoogleSearch && !isYouTube && !rootHasAnyHeading) {
+    } else if (!titleToPrepend && !skipDocTitleFallback && !rootHasAnyHeading) {
       const docTitle = (document.title || '').trim();
       if (docTitle) blocks.push(docTitle);
     }
@@ -1519,17 +1082,21 @@ export function extractReadableFromRoot(root, options = {}) {
     pendingSpace = false;
     if (!text) return;
     if (RAW_MARKDOWN_NOISE_PATTERN.test(text)) return;
-    if (
-      isYouTube &&
-      filters.stripSocialMetrics &&
-      !filters.includeUiControls &&
-      YOUTUBE_METRIC_NOISE_LINE.test(text)
-    ) {
+    if (activeRules.some((rule) => typeof rule.filterLine === 'function' && rule.filterLine(text, filters))) {
       return;
     }
     if (text.length >= 2 || (text.length === 1 && /[A-Za-z0-9]/.test(text))) {
       blocks.push(text);
     }
+  };
+
+  const stopCtx = {
+    root,
+    explicitSection,
+    styleCache,
+    isGoogleSearch,
+    excludeOpts,
+    extractCleanElementText,
   };
 
   const walk = (node, inTextLayer = false) => {
@@ -1557,7 +1124,11 @@ export function extractReadableFromRoot(root, options = {}) {
 
     if (node.nodeType !== 1) return;
 
-    if (isMediaWikiRoot && node !== root && isWikipediaEndMatterHeading(node, styleCache, isGoogleSearch, excludeOpts)) {
+    if (
+      activeRules.some(
+        (rule) => typeof rule.shouldStopWalking === 'function' && rule.shouldStopWalking(node, stopCtx)
+      )
+    ) {
       flushInline();
       stopWalking = true;
       return;

@@ -44,6 +44,7 @@ TEXT_EXTS = {".js", ".mjs", ".py", ".ps1", ".sh", ".html", ".css", ".json", ".md
 FILE_META = {
     "src/content/audio-queue.js": ("queue", "The playback DJ: manages chunks, prefetches ahead, plays HTMLAudio/WebAudio, retries sleeping workers, and falls back to Browser Voice."),
     "src/content/player-ui.js": ("playerui", "Builds the draggable floating mini-player inside an isolated Shadow DOM bubble with transcript, speed, preset, and chunk-mode controls."),
+    "src/content/site-rules.js": ("readability", "Declarative SITE_RULES registry and shared DOM/exclusion helpers consumed by readability.js and highlighter.js."),
     "src/content/readability.js": ("readability", "Extracts clean readable prose from standard articles, div/span apps, Google Search AI Overview / AI Mode, and open Shadow DOM."),
     "src/content/highlighter.js": ("highlighter", "Highlights the currently spoken sentence non-destructively using the CSS Custom Highlight API, including across split inline spans."),
     "src/content/content.js": ("content", "Entry point inside each tab: listens for Start/Stop commands, picks Selection vs Whole Page, mounts the player, and starts the queue."),

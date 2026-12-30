@@ -1486,9 +1486,10 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
 
   const domMod = new Function(
     stripEsm('src/shared/constants.js') + '\n' +
+    stripEsm('src/content/site-rules.js') + '\n' +
     stripEsm('src/content/readability.js') + '\n' +
     stripEsm('src/content/highlighter.js') + '\n' +
-    'return { extractReadablePageText, extractReadableFromRoot, resolveSectionFromTarget, detectPageSections, PageHighlighter };'
+    'return { SITE_RULES, matchSiteRules, findSiteRuleById, extractReadablePageText, extractReadableFromRoot, resolveSectionFromTarget, detectPageSections, PageHighlighter };'
   )();
 
   // 6a: Google Search SERP with AI Overview inside #rcnt/#center_col above #search[role="main"]
@@ -2553,7 +2554,204 @@ print('\n=== Suite 6: Whole-Page DOM Extraction & Highlighting ===');
     assert(thread2Text.includes('hand-drawn mecha anime') && !thread2Text.includes('grand line navigation'), 'US-12 4chan: Read This Section reads only Thread 2');
   }
 
-  print('  PASS: DOM extraction, highlighting, section switcher & verbosity presets verified');
+  // ==========================================================================
+  // Suite 6d: Phase 3b Declarative SITE_RULES Registry & Highlighter Hardening
+  // ==========================================================================
+  print('\n=== Suite 6d: Phase 3b SITE_RULES Registry & PageHighlighter Hardening ===');
+
+  // 6d-1: Registry integrity & hybrid hostname+path vs DOM-signature matching
+  {
+    assert(Array.isArray(domMod.SITE_RULES) && domMod.SITE_RULES.length >= 15, 'SITE_RULES exports >= 15 rules');
+    const seenIds = new Set();
+    for (const rule of domMod.SITE_RULES) {
+      assert(rule && typeof rule.id === 'string' && rule.id.length > 0, 'Every SITE_RULES entry has non-empty id');
+      assert(!seenIds.has(rule.id), `SITE_RULES id is unique: ${rule.id}`);
+      seenIds.add(rule.id);
+      assert(typeof rule.label === 'string' && rule.label.length > 0, `SITE_RULES ${rule.id} has non-empty label`);
+      assert(rule.match && (typeof rule.match === 'object' || typeof rule.match === 'function'), `SITE_RULES ${rule.id} has match`);
+      assertEq(domMod.findSiteRuleById(rule.id), rule, `findSiteRuleById finds ${rule.id}`);
+    }
+
+    const matchIds = (url, setupFn) => {
+      const { h, body } = createMockDOM(url);
+      if (setupFn) setupFn(h, body);
+      return domMod.matchSiteRules(document).map((r) => r.id);
+    };
+
+    assert(matchIds('https://www.google.com/search?q=test').includes('google-search'), 'Matches google-search by host+path');
+    assert(!matchIds('https://www.google.com/maps').includes('google-search'), 'Does not match google-search on /maps');
+    assert(matchIds('https://www.bing.com/search?q=test').includes('bing-search'), 'Matches bing-search by host');
+    assert(matchIds('https://duckduckgo.com/?q=test').includes('ddg-search'), 'Matches ddg-search by host');
+    assert(matchIds('https://search.yahoo.com/search?p=test').includes('yahoo-search'), 'Matches yahoo-search by host');
+    const ytShortsIds = matchIds('https://www.youtube.com/shorts/abc123');
+    assert(ytShortsIds.includes('youtube-shorts') && ytShortsIds.includes('youtube'), 'Matches both youtube-shorts and youtube on /shorts');
+
+    assert(
+      matchIds('https://wiki.internal.local/wiki/Guide', (h, body) => {
+        body.appendChild(h('div', { id: 'mw-content-text' }, [h('div', { class: 'mw-parser-output' }, ['Wiki prose'])]));
+      }).includes('mediawiki'),
+      'Matches mediawiki via DOM signature on custom hostname'
+    );
+    assert(
+      matchIds('https://fiction.local/works/1', (h, body) => {
+        body.appendChild(h('div', { id: 'workskin' }, ['Story prose']));
+      }).includes('ao3'),
+      'Matches ao3 via DOM signature on custom hostname'
+    );
+    assert(
+      matchIds('https://board.local/g/', (h, body) => {
+        body.appendChild(h('form', { id: 'delform' }, [h('div', { class: 'board' }, [h('div', { class: 'thread' }, [h('blockquote', { class: 'postMessage' }, ['Hi'])])])]));
+      }).includes('4chan'),
+      'Matches 4chan via DOM signature on custom hostname'
+    );
+    assert(
+      matchIds('https://news.local/item?id=1', (h, body) => {
+        body.appendChild(h('table', { id: 'hnmain' }, [h('tr', { class: 'fatitem' }, ['Post'])]));
+      }).includes('hacker-news'),
+      'Matches hacker-news via DOM signature on custom hostname'
+    );
+    assert(
+      matchIds('https://forum.local/r/test', (h, body) => {
+        body.appendChild(h('div', { id: 'main-content' }, [h('shreddit-post', {}, ['Post'])]));
+      }).includes('new-reddit'),
+      'Matches new-reddit via DOM signature on custom hostname'
+    );
+    assert(
+      matchIds('https://docs.local/viewer.html', (h, body) => {
+        body.appendChild(h('div', { id: 'viewer', class: 'pdfViewer' }, [h('div', { class: 'textLayer' }, ['PDF text'])]));
+      }).includes('pdfjs'),
+      'Matches pdfjs via DOM signature on custom hostname'
+    );
+  }
+
+  // 6d-2: Repeated-sentence forward-only advance vs cached backward jump
+  {
+    const { h, body, highlightsMap } = createMockDOM('https://example.org/repeat');
+    const p1 = h('p', { id: 'p1' }, ['Repeated sentence.']);
+    const p2 = h('p', { id: 'p2' }, ['Middle sentence.']);
+    const p3 = h('p', { id: 'p3' }, ['Repeated sentence.']);
+    const article = h('article', {}, [p1, p2, p3]);
+    body.appendChild(article);
+
+    const hl = new domMod.PageHighlighter();
+    hl.indexRoot(article);
+
+    hl.highlightSentence('Repeated sentence.', true, { index: 0, allowBackward: false });
+    assert(p1.contains(highlightsMap.get('voxbridge-spoken')?.range?.startContainer), 'Forward idx 0 hits p1');
+
+    hl.highlightSentence('Middle sentence.', true, { index: 1, allowBackward: false });
+    assert(p2.contains(highlightsMap.get('voxbridge-spoken')?.range?.startContainer), 'Forward idx 1 hits p2');
+
+    hl.highlightSentence('Repeated sentence.', true, { index: 2, allowBackward: false });
+    assert(p3.contains(highlightsMap.get('voxbridge-spoken')?.range?.startContainer), 'Forward idx 2 hits p3 (does not wrap to p1)');
+
+    hl.highlightSentence('Repeated sentence.', true, { index: 3, allowBackward: false });
+    assert(!highlightsMap.has('voxbridge-spoken'), 'Forward idx 3 clears highlight instead of wrapping to earlier match');
+
+    hl.highlightSentence('Repeated sentence.', true, { index: 0, allowBackward: true });
+    assert(p1.contains(highlightsMap.get('voxbridge-spoken')?.range?.startContainer), 'Backward jump idx 0 returns to cached p1');
+
+    hl.destroy();
+  }
+
+  // 6d-3: Binary-search resolveOffset() across 60 text nodes
+  {
+    const { h, body } = createMockDOM('https://example.org/many-nodes');
+    const nodes = [];
+    const article = h('article', {}, []);
+    for (let i = 0; i < 60; i++) {
+      const p = h('p', {}, [`Chunk${String(i).padStart(2, '0')}word`]);
+      nodes.push(p.childNodes[0]);
+      article.appendChild(p);
+    }
+    body.appendChild(article);
+
+    const hl = new domMod.PageHighlighter();
+    hl.indexRoot(article);
+    assertEq(hl.textIndex.length, 60, 'Indexed all 60 text nodes');
+
+    const first = hl.textIndex[0];
+    const mid = hl.textIndex[29];
+    const last = hl.textIndex[59];
+    assertEq(hl.resolveOffset(first.start, false).node, nodes[0], 'resolveOffset start hits first node');
+    assertEq(hl.resolveOffset(mid.start + 3, false).node, nodes[29], 'resolveOffset mid hits node 29');
+    assertEq(hl.resolveOffset(mid.start + 3, false).offset, 3, 'resolveOffset mid returns exact offset');
+    assertEq(hl.resolveOffset(last.end, true).node, nodes[59], 'resolveOffset end hits last node');
+    assertEq(hl.resolveOffset(last.end, true).offset, last.rawLength, 'resolveOffset end returns rawLength');
+    // Gap offset between node 29 end and node 30 start (if separated by space)
+    if (hl.textIndex[30].start > mid.end) {
+      const gap = mid.end;
+      assertEq(hl.resolveOffset(gap, false).node, nodes[30], 'resolveOffset gap start snaps forward to next node');
+      assertEq(hl.resolveOffset(gap, true).node, nodes[29], 'resolveOffset gap end snaps back to previous node');
+    }
+    hl.destroy();
+  }
+
+  // 6d-4 & 6d-5: Lazy MutationObserver re-index + shadow/document style cleanup on destroy()
+  {
+    const prevMO = globalThis.MutationObserver;
+    const observers = [];
+    globalThis.MutationObserver = class MockMutationObserver {
+      constructor(cb) {
+        this.cb = cb;
+        this.targets = [];
+        this.disconnected = false;
+        observers.push(this);
+      }
+      observe(target) { this.targets.push(target); }
+      disconnect() { this.disconnected = true; }
+      emit(records) { this.cb(records); }
+    };
+
+    try {
+      const { h, body, highlightsMap } = createMockDOM('https://example.org/mutation');
+      const host = h('div', { id: 'shadow-host' }, []);
+      const sr = host.attachShadow();
+      const dynamicP = h('p', { id: 'dyn' }, ['Original placeholder text.']);
+      sr.appendChild(dynamicP);
+      const playerHost = h('div', { id: 'voxbridge-player-host' }, []);
+      const playerChild = h('div', {}, ['HUD status']);
+      playerHost.appendChild(playerChild);
+      body.appendChild(host);
+      body.appendChild(playerHost);
+
+      const hl = new domMod.PageHighlighter();
+      hl.indexRoot(body);
+
+      assert(Boolean(document.head.querySelector('#voxbridge-highlight-style')), 'Injects style into document.head');
+      assert(Boolean(sr.querySelector('#voxbridge-highlight-style')), 'Injects style into open shadowRoot');
+      assertEq(observers.length, 1, 'Creates a single shared MutationObserver');
+      assert(observers[0].targets.includes(body) && observers[0].targets.includes(sr), 'Observes both root and open shadowRoot');
+
+      // Mutating inside #voxbridge-player-host must be ignored
+      observers[0].emit([{ type: 'characterData', target: playerChild, addedNodes: [], removedNodes: [] }]);
+      assertEq(hl.indexDirty, false, 'Mutation inside #voxbridge-player-host leaves indexDirty false');
+
+      // Appending #voxbridge-player-host into body must also be ignored
+      observers[0].emit([{ type: 'childList', target: body, addedNodes: [playerHost], removedNodes: [] }]);
+      assertEq(hl.indexDirty, false, 'Adding #voxbridge-player-host leaves indexDirty false');
+
+      // Replacing text inside observed shadowRoot marks indexDirty true and re-indexes lazily
+      dynamicP.textContent = 'Mutated sentence ready for highlighting.';
+      observers[0].emit([{ type: 'childList', target: sr, addedNodes: [dynamicP], removedNodes: [] }]);
+      assertEq(hl.indexDirty, true, 'Mutation inside shadowRoot sets indexDirty true');
+
+      hl.highlightSentence('Mutated sentence ready for highlighting.', true, { index: 0, allowBackward: false });
+      assertEq(hl.indexDirty, false, 'highlightSentence lazily re-indexes and clears indexDirty');
+      assert(dynamicP.contains(highlightsMap.get('voxbridge-spoken')?.range?.startContainer), 'Lazy re-index matches mutated shadow text');
+
+      hl.destroy();
+      assertEq(observers[0].disconnected, true, 'destroy() disconnects MutationObserver');
+      assert(!document.head.querySelector('#voxbridge-highlight-style'), 'destroy() removes document.head highlight style');
+      assert(!sr.querySelector('#voxbridge-highlight-style'), 'destroy() removes shadowRoot highlight style');
+      assert(!highlightsMap.has('voxbridge-spoken'), 'destroy() clears CSS.highlights');
+    } finally {
+      if (prevMO === undefined) delete globalThis.MutationObserver;
+      else globalThis.MutationObserver = prevMO;
+    }
+  }
+
+  print('  PASS: DOM extraction, highlighting, section switcher, SITE_RULES & highlighter hardening verified');
 }
 
 // ============================================================================
