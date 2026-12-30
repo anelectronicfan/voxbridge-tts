@@ -88,8 +88,8 @@
       "source": "Provided (architecture chat & DR-007 Discord discussion)",
       "status": "in_progress",
       "statusLabel": "Phase 1 Done (16 Site Fixtures)",
-      "relatedFiles": ["src/content/readability.js", "scripts/test.py"],
-      "acceptance": "Phase 1 complete: 16 automated DOM fixtures across all 5 site families (Google, Bing, DDG, Yahoo, Wikipedia, Fandom, Docusaurus, Sphinx, New/Old Reddit, 4chan, HN, AO3, Substack, Medium, PDF.js) pass in scripts/test.py. Remaining: Phase 2 (Chrome PDF strategy) & Phase 3 (live smoke checks)."
+      "relatedFiles": ["src/content/readability.js", "scripts/test.py", "scripts/test-e2e.py", "tests/fixtures/", ".github/workflows/ci.yml"],
+      "acceptance": "Phase 1 complete: 16 automated DOM fixtures across all 5 site families pass in scripts/test.py, plus 5 real-browser MV3 fixtures (Wikipedia, Google AI Overview, Reddit, 4chan board, AO3) run via Playwright in scripts/test-e2e.py and GitHub Actions CI. Remaining: Phase 2 (Chrome PDF strategy) & Phase 3 (live smoke checks)."
     },
     {
       "id": "US-10",
@@ -146,10 +146,10 @@
       "title": "Extraction-only site compatibility harness & visual 'eye drift' reading-order rubric",
       "story": "As a developer/agent testing site-wide compatibility across many webpages, I want to run VoxBridge's DOM extraction and chunking without audio generation and evaluate the ordered transcript against a documented human visual reading-order ('eye drift') rubric.",
       "source": "Provided (DR-011 voice memo)",
-      "status": "planned",
-      "statusLabel": "Proposed Backlog (DR-011)",
-      "relatedFiles": ["src/content/readability.js", "src/shared/text-processing.js", "src/content/content.js", "scripts/test.py"],
-      "acceptance": "A no-TTS dry-run / transcript-capture harness extracts ordered chunks from target pages cleanly and pairs with a documented visual-saliency & reading-order rubric so agents can audit real websites against natural human eye drift."
+      "status": "in_progress",
+      "statusLabel": "Dry-Run Harness & Rubric Built",
+      "relatedFiles": ["src/content/readability.js", "src/shared/text-processing.js", "src/content/audio-queue.js", "src/content/content.js", "src/background/index.js", "scripts/test.py", "scripts/test-e2e.py", "tests/fixtures/", "docs/reading-order-rubric.md"],
+      "acceptance": "Built MSG.EXTRACT_PREVIEW no-TTS dry-run hook sharing production extraction/chunking, Playwright harness (scripts/test-e2e.py --dump-transcripts / --out-json / --url) covering 5 offline fixtures, and docs/reading-order-rubric.md. Remaining: live multi-site visual eye-drift audits."
     },
     {
       "id": "US-16",
