@@ -81,6 +81,47 @@ export async function listVoiceboxVoices(provider) {
   }
 }
 
+export async function listVoiceboxModels(provider) {
+  if (!provider?.baseUrl || !/^https?:\/\//i.test(String(provider.baseUrl).trim())) {
+    return [];
+  }
+  const base = cleanBaseUrl(provider.baseUrl);
+  const urlStr = base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`;
+  if (!/^https?:\/\//i.test(urlStr)) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(urlStr, {
+      method: 'GET',
+      headers: buildHeaders(provider),
+      redirect: 'error',
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null);
+    const raw = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.data)
+        ? data.data
+        : Array.isArray(data?.models)
+          ? data.models
+          : [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      const id = typeof item === 'string' ? item.trim() : typeof item?.id === 'string' ? item.id.trim() : '';
+      if (!id || /whisper|transcrib/i.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function synthesizeVoicebox(provider, preset, text, signal) {
   const base = cleanBaseUrl(provider.baseUrl);
   const speed = Number(preset.speed) || 1.0;

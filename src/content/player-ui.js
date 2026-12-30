@@ -31,8 +31,12 @@ const PLAYER_CSS = `
     --vb-info-bg: rgba(99, 102, 241, 0.18);
     --vb-info-text: #c7d2fe;
 
+    display: flex;
+    flex-direction: column;
     width: 348px;
     max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
     background: var(--vb-bg);
     color: var(--vb-text);
     border: 1px solid var(--vb-border);
@@ -72,6 +76,7 @@ const PLAYER_CSS = `
     cursor: grab;
     touch-action: none;
     border-bottom: 1px solid var(--vb-border);
+    flex-shrink: 0;
   }
   .vb-header:active { cursor: grabbing; }
 
@@ -162,6 +167,9 @@ const PLAYER_CSS = `
     display: flex;
     flex-direction: column;
     gap: 10px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
   }
 
   .vb-sentence-box {
@@ -182,7 +190,8 @@ const PLAYER_CSS = `
     background: var(--vb-surface);
     border: 1px solid var(--vb-border);
     border-radius: 10px;
-    max-height: 180px;
+    max-height: min(180px, 32vh);
+    min-height: 72px;
     overflow-y: auto;
     padding: 4px;
   }
@@ -320,6 +329,12 @@ const PLAYER_CSS = `
     border-radius: 9px;
     font-size: 11.5px;
     line-height: 1.35;
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: text;
+    overflow-wrap: anywhere;
+    max-height: 96px;
+    overflow-y: auto;
   }
   .vb-notice.show { display: block; }
   .vb-notice.warning { background: var(--vb-warn-bg); color: var(--vb-warn-text); }
@@ -333,6 +348,8 @@ const PLAYER_CSS = `
     background: var(--vb-info-bg);
     color: var(--vb-info-text);
     font-size: 11.5px;
+    user-select: text;
+    -webkit-user-select: text;
   }
   .vb-download.show { display: block; }
 
@@ -347,6 +364,8 @@ const PLAYER_CSS = `
     color: var(--vb-warn-text);
     font-size: 11.5px;
     line-height: 1.35;
+    user-select: text;
+    -webkit-user-select: text;
   }
   .vb-route-banner.show { display: flex; }
   .vb-route-refresh {
@@ -508,11 +527,16 @@ export class FloatingPlayerUI {
     this.els = {};
     this.transcriptOpen = false;
     this.lastSentenceCount = 0;
+    this.lastScrolledIndex = -1;
+    this.userScrolledTranscript = false;
+    this._lastProgrammaticScrollTop = null;
+    this._boundResize = () => this.clampToViewport();
   }
 
   mount(corner = 'bottom-right', theme = 'auto') {
     if (this.host && document.contains(this.host)) {
       this.applyTheme(theme);
+      this.clampToViewport();
       return;
     }
 
@@ -625,6 +649,9 @@ export class FloatingPlayerUI {
     this.applyTheme(theme);
     this.bindEvents();
     this.enableDragging();
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', this._boundResize);
+    }
   }
 
   applyCornerPosition(host, corner) {
@@ -632,6 +659,8 @@ export class FloatingPlayerUI {
     host.style.right = 'auto';
     host.style.bottom = 'auto';
     host.style.left = 'auto';
+
+    const vMargin = typeof window !== 'undefined' && window.innerHeight <= 560 ? '8px' : '20px';
 
     if (typeof window !== 'undefined' && window.innerWidth <= 480) {
       host.style.left = '8px';
@@ -644,14 +673,58 @@ export class FloatingPlayerUI {
     }
 
     if (corner === 'bottom-left') {
-      host.style.bottom = '20px';
+      host.style.bottom = vMargin;
       host.style.left = '20px';
     } else if (corner === 'top-right') {
-      host.style.top = '20px';
+      host.style.top = vMargin;
       host.style.right = '20px';
     } else {
-      host.style.bottom = '20px';
+      host.style.bottom = vMargin;
       host.style.right = '20px';
+    }
+  }
+
+  clampToViewport() {
+    if (!this.host || typeof window === 'undefined') return;
+    const rawLeft = this.host.style?.left;
+    const rawTop = this.host.style?.top;
+    if (!rawLeft || rawLeft === 'auto' || !rawTop || rawTop === 'auto') return;
+
+    const currentLeft = parseFloat(rawLeft);
+    const currentTop = parseFloat(rawTop);
+    if (!Number.isFinite(currentLeft) || !Number.isFinite(currentTop)) return;
+
+    const rect = this.host.getBoundingClientRect();
+    const hostWidth = rect.width || 348;
+    const hostHeight = rect.height || 160;
+    const margin = 8;
+    const maxLeft = Math.max(margin, window.innerWidth - hostWidth - margin);
+    const maxTop = Math.max(margin, window.innerHeight - Math.min(hostHeight, 60) - margin);
+    const nextLeft = Math.max(margin, Math.min(maxLeft, currentLeft));
+    const nextTop = Math.max(margin, Math.min(maxTop, currentTop));
+    this.host.style.left = `${nextLeft}px`;
+    this.host.style.top = `${nextTop}px`;
+  }
+
+  scrollTranscriptToItem(item) {
+    const container = this.els.transcript;
+    if (!container || !item) return;
+    const viewTop = container.scrollTop || 0;
+    const viewHeight = container.clientHeight || 0;
+    if (viewHeight <= 0) return;
+
+    const itemTop = item.offsetTop || 0;
+    const itemHeight = item.offsetHeight || 0;
+    const itemBottom = itemTop + itemHeight;
+    let nextTop = viewTop;
+    if (itemTop < viewTop) {
+      nextTop = itemTop;
+    } else if (itemBottom > viewTop + viewHeight) {
+      nextTop = Math.max(0, itemBottom - viewHeight);
+    }
+    if (nextTop !== viewTop) {
+      this._lastProgrammaticScrollTop = nextTop;
+      container.scrollTop = nextTop;
     }
   }
 
@@ -679,6 +752,36 @@ export class FloatingPlayerUI {
       this.transcriptOpen = !this.transcriptOpen;
       this.els.transcript.classList.toggle('open', this.transcriptOpen);
       this.els.btnList.classList.toggle('active', this.transcriptOpen);
+      if (this.transcriptOpen) {
+        this.userScrolledTranscript = false;
+        this.lastScrolledIndex = -1;
+        const currentEl = this.els.transcript.querySelector?.('.vb-transcript-item.current');
+        if (currentEl) {
+          this.scrollTranscriptToItem(currentEl);
+        }
+      }
+    });
+
+    this.els.transcript.addEventListener?.('scroll', () => {
+      const container = this.els.transcript;
+      if (
+        this._lastProgrammaticScrollTop !== null &&
+        Math.abs((container.scrollTop || 0) - this._lastProgrammaticScrollTop) <= 4
+      ) {
+        return;
+      }
+      this._lastProgrammaticScrollTop = null;
+      const currentEl = container.querySelector?.('.vb-transcript-item.current');
+      if (!currentEl) {
+        this.userScrolledTranscript = false;
+        return;
+      }
+      const viewTop = container.scrollTop || 0;
+      const viewBottom = viewTop + (container.clientHeight || 0);
+      const itemTop = currentEl.offsetTop || 0;
+      const itemBottom = itemTop + (currentEl.offsetHeight || 0);
+      const isCurrentVisible = itemBottom > viewTop && itemTop < viewBottom;
+      this.userScrolledTranscript = !isCurrentVisible;
     });
 
     this.els.speedSelect.addEventListener('change', (e) => {
@@ -838,7 +941,10 @@ export class FloatingPlayerUI {
         div.className = 'vb-transcript-item';
         div.dataset.index = String(idx);
         div.textContent = `${idx + 1}. ${s}`;
-        div.addEventListener('click', () => this.callbacks.onJumpTo?.(idx));
+        div.addEventListener('click', () => {
+          this.userScrolledTranscript = false;
+          this.callbacks.onJumpTo?.(idx);
+        });
         this.els.transcript.appendChild(div);
       });
     }
@@ -847,8 +953,11 @@ export class FloatingPlayerUI {
     items.forEach((el, idx) => {
       const active = idx === state.currentIndex && state.status !== 'ended';
       el.classList.toggle('current', active);
-      if (active && this.transcriptOpen) {
-        el.scrollIntoView({ block: 'nearest' });
+      if (active && this.transcriptOpen && state.currentIndex !== this.lastScrolledIndex) {
+        this.lastScrolledIndex = state.currentIndex;
+        if (!this.userScrolledTranscript) {
+          this.scrollTranscriptToItem(el);
+        }
       }
     });
   }
@@ -939,12 +1048,18 @@ export class FloatingPlayerUI {
 
   unmount() {
     this.callbacks.onLeaveSection?.();
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('resize', this._boundResize);
+    }
     if (this.host) {
       this.host.remove();
       this.host = null;
       this.shadow = null;
       this.els = {};
       this.lastSentenceCount = 0;
+      this.lastScrolledIndex = -1;
+      this.userScrolledTranscript = false;
+      this._lastProgrammaticScrollTop = null;
     }
   }
 }

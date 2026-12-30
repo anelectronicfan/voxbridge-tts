@@ -10,7 +10,11 @@ const OFFSCREEN_PATH = 'offscreen/offscreen.html';
 
 let directTts = null;
 let directConfigKey = '';
+let directActiveDevice = '';
+let directKokoroMod = null;
 let directLoadingPromise = null;
+const monitoredGpuDevices = new WeakSet();
+const gpuErrorStateByDevice = new WeakMap();
 // Serialize all Kokoro-82M ONNX inference calls so concurrent prefetches never
 // collide with "Session already started" in either Firefox or Chromium offscreen mode.
 let kokoroInferenceQueue = Promise.resolve();
@@ -145,18 +149,157 @@ async function checkVendorBundlePresent() {
   }
 }
 
+export function monitorWebGpuDevice(gpuDevice) {
+  if (!gpuDevice || typeof gpuDevice !== 'object') return null;
+  let state = gpuErrorStateByDevice.get(gpuDevice);
+  if (!state) {
+    state = { count: 0, lastError: '' };
+    gpuErrorStateByDevice.set(gpuDevice, state);
+  }
+  if (!monitoredGpuDevices.has(gpuDevice) && typeof gpuDevice.addEventListener === 'function') {
+    monitoredGpuDevices.add(gpuDevice);
+    try {
+      gpuDevice.addEventListener('uncapturederror', (event) => {
+        state.count += 1;
+        state.lastError = String(event?.error?.message || event?.error || 'Uncaptured WebGPU error');
+      });
+    } catch {
+      // Ignore unsupported event targets
+    }
+  }
+  return state;
+}
+
+export function inspectKokoroAudioSamples(samples) {
+  if (!samples || typeof samples.length !== 'number' || samples.length === 0) {
+    return { ok: false, reason: 'empty audio buffer' };
+  }
+  const len = samples.length;
+  let nonFinite = 0;
+  let extreme = 0;
+  let peak = 0;
+  for (let i = 0; i < len; i++) {
+    const v = samples[i];
+    if (!Number.isFinite(v)) {
+      nonFinite += 1;
+      continue;
+    }
+    const av = Math.abs(v);
+    if (av > 10) extreme += 1;
+    if (av > peak) peak = av;
+  }
+  if (nonFinite >= 8 || nonFinite / len > 0.001) {
+    return { ok: false, reason: `corrupted non-finite samples (${nonFinite}/${len})`, peak, nonFinite, extreme };
+  }
+  if (extreme / len > 0.01) {
+    return { ok: false, reason: `corrupted extreme amplitude (${extreme}/${len})`, peak, nonFinite, extreme };
+  }
+  if (peak < 1e-5) {
+    return { ok: false, reason: 'silent audio output', peak, nonFinite, extreme };
+  }
+  return { ok: true, peak, nonFinite, extreme };
+}
+
+export async function runKokoroGenerateWithGuard({
+  instance,
+  activeDevice,
+  gpuDevice = null,
+  text,
+  voice,
+  speed,
+  onFallbackToWasm = null,
+}) {
+  const useWebGpuGuard = activeDevice === 'webgpu';
+  const errorState = useWebGpuGuard ? monitorWebGpuDevice(gpuDevice) : null;
+  const startErrorCount = errorState ? errorState.count : 0;
+  const canScope =
+    useWebGpuGuard &&
+    gpuDevice &&
+    typeof gpuDevice.pushErrorScope === 'function' &&
+    typeof gpuDevice.popErrorScope === 'function';
+
+  let audio = null;
+  let failureReason = '';
+  let scopePushed = false;
+  let scopedError = null;
+  let genError = null;
+
+  try {
+    if (canScope) {
+      gpuDevice.pushErrorScope('validation');
+      scopePushed = true;
+    }
+    audio = await instance.generate(text, { voice, speed });
+  } catch (err) {
+    genError = err;
+  } finally {
+    if (scopePushed) {
+      try {
+        scopedError = await gpuDevice.popErrorScope();
+      } catch {
+        // Never leak or crash while popping the validation scope
+      }
+    }
+  }
+
+  if (genError) {
+    failureReason = genError?.message || String(genError);
+  } else if (scopedError) {
+    failureReason = String(scopedError?.message || scopedError || 'WebGPU validation error');
+  } else if (errorState && errorState.count > startErrorCount) {
+    failureReason = errorState.lastError || 'WebGPU uncaptured validation error';
+  } else if (audio?.audio || typeof audio?.toBlob !== 'function') {
+    const sampleCheck = inspectKokoroAudioSamples(audio?.audio);
+    if (!sampleCheck.ok) {
+      failureReason = sampleCheck.reason;
+    }
+  }
+
+  if (!failureReason) {
+    return { audio, fellBackToWasm: false, notice: '' };
+  }
+
+  if (useWebGpuGuard && typeof onFallbackToWasm === 'function') {
+    const wasmInstance = await onFallbackToWasm(failureReason);
+    const wasmAudio = await wasmInstance.generate(text, { voice, speed });
+    if (wasmAudio?.audio || typeof wasmAudio?.toBlob !== 'function') {
+      const wasmCheck = inspectKokoroAudioSamples(wasmAudio?.audio);
+      if (!wasmCheck.ok) {
+        throw new Error(`Kokoro-82M WASM fallback produced invalid audio (${wasmCheck.reason}).`);
+      }
+    }
+    return {
+      audio: wasmAudio,
+      fellBackToWasm: true,
+      notice: `Kokoro-82M hit a WebGPU error (${failureReason}) and automatically switched to WASM.`,
+    };
+  }
+
+  if (genError) throw genError;
+  throw new Error(`Kokoro-82M generated invalid audio (${failureReason}).`);
+}
+
 export async function ensureDirectKokoroModel({
   modelId = 'onnx-community/Kokoro-82M-v1.0-ONNX',
   requestedDevice = 'auto',
   requestedDtype = 'q8',
   onProgress = null,
   importModule = null,
+  forceWasm = false,
 } = {}) {
   const { device, dtype } = resolveKokoroDeviceAndDtype(requestedDevice, requestedDtype);
   const configKey = `${modelId}|${dtype}|${device}`;
   const fallbackKey = `${modelId}|${requestedDtype || 'q8'}|wasm`;
 
-  if (directTts && (directConfigKey === configKey || directConfigKey === fallbackKey)) {
+  if (
+    directTts &&
+    !forceWasm &&
+    (directConfigKey === configKey || directConfigKey === fallbackKey)
+  ) {
+    return directTts;
+  }
+
+  if (directTts && forceWasm && directActiveDevice === 'wasm' && (directConfigKey === configKey || directConfigKey === fallbackKey)) {
     return directTts;
   }
 
@@ -166,6 +309,7 @@ export async function ensureDirectKokoroModel({
         typeof importModule === 'function'
           ? await importModule()
           : await import(ext.runtime.getURL('vendor/kokoro/kokoro.mjs'));
+      directKokoroMod = mod;
       const wasmDir =
         typeof ext?.runtime?.getURL === 'function' ? ext.runtime.getURL('vendor/kokoro/') : '';
       if (mod.env?.backends?.onnx?.wasm) {
@@ -193,15 +337,20 @@ export async function ensureDirectKokoroModel({
           },
         });
 
+      const targetDevice = forceWasm ? 'wasm' : device;
+      const targetDtype = forceWasm ? (requestedDtype || 'q8') : dtype;
+
       try {
-        directTts = await loadInstance(device, dtype);
+        directTts = await loadInstance(targetDevice, targetDtype);
+        directActiveDevice = targetDevice;
         directConfigKey = configKey;
       } catch (err) {
-        if (device === 'webgpu') {
+        if (targetDevice === 'webgpu') {
           // Fall back cleanly from WebGPU fp32 to WASM q8 and remember the requested key
           // so subsequent chunks reuse the loaded WASM session instead of reloading every chunk.
           const fallbackDtype = requestedDtype || 'q8';
           directTts = await loadInstance('wasm', fallbackDtype);
+          directActiveDevice = 'wasm';
           directConfigKey = configKey;
         } else {
           throw err;
@@ -219,6 +368,8 @@ export async function ensureDirectKokoroModel({
 export function resetDirectKokoroModelForTest() {
   directTts = null;
   directConfigKey = '';
+  directActiveDevice = '';
+  directKokoroMod = null;
   directLoadingPromise = null;
 }
 
@@ -249,10 +400,12 @@ async function synthesizeDirectInContext(
     }
 
     const modelId = preset.model || provider.modelId || 'onnx-community/Kokoro-82M-v1.0-ONNX';
-    await ensureDirectKokoroModel({
+    const requestedDevice = provider.device || 'auto';
+    const requestedDtype = provider.dtype || 'q8';
+    const instance = await ensureDirectKokoroModel({
       modelId,
-      requestedDevice: provider.device || 'auto',
-      requestedDtype: provider.dtype || 'q8',
+      requestedDevice,
+      requestedDtype,
       onProgress,
     });
 
@@ -262,7 +415,22 @@ async function synthesizeDirectInContext(
 
     const voice = preset.voice || 'af_heart';
     const genSpeed = clampKokoroSpeed(preset.speed);
-    const audio = await directTts.generate(text, { voice, speed: genSpeed });
+    const { audio, notice } = await runKokoroGenerateWithGuard({
+      instance,
+      activeDevice: directActiveDevice,
+      gpuDevice: directKokoroMod?.env?.backends?.onnx?.webgpu?.device || null,
+      text,
+      voice,
+      speed: genSpeed,
+      onFallbackToWasm: () =>
+        ensureDirectKokoroModel({
+          modelId,
+          requestedDevice,
+          requestedDtype,
+          onProgress,
+          forceWasm: true,
+        }),
+    });
 
     // Always encode clean standard 16-bit PCM WAV with a tiny leading silence pad
     // so audio hardware wake-up never clips chunk onsets.
@@ -275,6 +443,7 @@ async function synthesizeDirectInContext(
       audioBase64: arrayBufferToBase64(buffer),
       mimeType: 'audio/wav',
       generatedSpeed: genSpeed,
+      ...(notice ? { notice } : {}),
     };
   });
 }
@@ -398,6 +567,7 @@ export async function synthesizeKokoroBrowser(
             audioBase64: res.audioBase64,
             mimeType: res.mimeType || 'audio/wav',
             generatedSpeed: Number(res.generatedSpeed) || genSpeed,
+            ...(res.notice ? { notice: res.notice } : {}),
           };
         }),
       { clientId, token }

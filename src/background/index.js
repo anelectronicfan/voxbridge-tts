@@ -9,6 +9,7 @@ import {
 import {
   testProviderConnection,
   listProviderVoices,
+  listProviderModels,
   synthesizeWithProvider,
   cancelProviderSynthesis,
   triggerVoiceboxHandoff,
@@ -400,6 +401,17 @@ ext?.runtime?.onMessage?.addListener((message, sender, sendResponse) => {
     listProviderVoices(message.provider)
       .then((voices) => sendResponse({ ok: true, voices }))
       .catch((err) => sendResponse({ ok: false, voices: [], error: err.message }));
+    return true;
+  }
+
+  if (message.type === MSG.LIST_MODELS) {
+    if (!isExtensionPageSender(sender)) {
+      sendResponse({ ok: false, models: [], error: 'Unauthorized sender for LIST_MODELS.' });
+      return false;
+    }
+    listProviderModels(message.provider)
+      .then((models) => sendResponse({ ok: true, models }))
+      .catch((err) => sendResponse({ ok: false, models: [], error: err.message }));
     return true;
   }
 

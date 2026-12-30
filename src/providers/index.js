@@ -1,6 +1,17 @@
 import { PROVIDER_TYPES, HTTP_SYNTHESIS_TIMEOUT_MS } from '../shared/constants.js';
-import { testVoicebox, listVoiceboxVoices, synthesizeVoicebox, handoffVoiceboxSpeak } from './voicebox.js';
-import { testOpenAICompat, listOpenAICompatVoices, synthesizeOpenAICompat } from './openai-compat.js';
+import {
+  testVoicebox,
+  listVoiceboxVoices,
+  listVoiceboxModels,
+  synthesizeVoicebox,
+  handoffVoiceboxSpeak,
+} from './voicebox.js';
+import {
+  testOpenAICompat,
+  listOpenAICompatVoices,
+  listOpenAICompatModels,
+  synthesizeOpenAICompat,
+} from './openai-compat.js';
 import { testElevenLabs, listElevenLabsVoices, synthesizeElevenLabs } from './elevenlabs.js';
 import { testCustomHttp, synthesizeCustomHttp } from './custom-http.js';
 import {
@@ -159,6 +170,18 @@ export async function listProviderVoices(provider) {
       return listKokoroBrowserVoices();
     case PROVIDER_TYPES.CUSTOM_HTTP:
     case PROVIDER_TYPES.WEB_SPEECH:
+    default:
+      return [];
+  }
+}
+
+export async function listProviderModels(provider) {
+  if (!provider || typeof provider !== 'object') return [];
+  switch (provider.type) {
+    case PROVIDER_TYPES.VOICEBOX:
+      return listVoiceboxModels(provider);
+    case PROVIDER_TYPES.OPENAI_COMPAT:
+      return listOpenAICompatModels(provider);
     default:
       return [];
   }
