@@ -18,7 +18,7 @@
       "source": "Provided (DR-001–DR-009)",
       "status": "verify",
       "statusLabel": "Fix Built · Needs Live Test",
-      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "src/background/index.js", "src/providers/index.js", "scripts/test.py"],
+      "relatedFiles": ["src/content/audio-queue.js", "src/providers/kokoro-engine.js", "src/providers/kokoro-browser.js", "src/offscreen/offscreen.js", "src/background/index.js", "src/providers/index.js", "scripts/test.py"],
       "acceptance": "Includes 150ms skip debounce, Kokoro + HTTP AbortController cancellation & timeouts, stale-prefetch eviction on jump/pause, WebGPU-to-WASM fallback model cache persistence, targeted tab progress routing, Chrome/Firefox keep-alive + ONNX serialization, and runKokoroGenerateWithGuard (captures WebGPU GPUValidationError via pushErrorScope('validation')/popErrorScope() + uncapturederror and corrupted/silent Float32 samples, automatically failing over to WASM while preserving the cached key). Ready for live rapid-skip (DR-009), Chrome (DR-004), and Windows Firefox DR-014/DR-015 re-tests (cards 56, 80, and 2/66 at 1x)."
     },
     {
