@@ -7,9 +7,10 @@ src/vendor/
 # Automatically preserved architecture snapshots (created by .githooks/post-commit)
 .snapshots/
 
-# Local debug-recording media packets & Windows GPU Whisper venv
+# Local debug-recording media packets, Windows GPU Whisper venv & Firefox dev profile
 .debug-packets/
 .venv-gpu/
+.web-ext-profile/
 
 # OS & Python artifacts
 .DS_Store

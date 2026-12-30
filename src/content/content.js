@@ -11,8 +11,24 @@ import { PageHighlighter } from './highlighter.js';
 import { AudioQueue, SpaRouteWatcher, resolveEffectiveChunking } from './audio-queue.js';
 import { FloatingPlayerUI } from './player-ui.js';
 
-if (!window.__VOXBRIDGE_INITIALIZED__) {
+const prevInstance = window.__VOXBRIDGE_INSTANCE__ || null;
+const sameLiveRuntime = Boolean(
+  prevInstance &&
+  typeof prevInstance.isSameLiveRuntime === 'function' &&
+  prevInstance.isSameLiveRuntime(ext?.runtime)
+);
+
+if (!sameLiveRuntime) {
+  if (prevInstance && typeof prevInstance.teardown === 'function') {
+    try {
+      prevInstance.teardown();
+    } catch {
+      // Ignore errors tearing down an invalidated extension context
+    }
+  }
   window.__VOXBRIDGE_INITIALIZED__ = true;
+  const capturedRuntime = ext?.runtime || null;
+  const hadInitialRuntimeId = Boolean(capturedRuntime && capturedRuntime.id);
 
   // Warm up browser voice list early so fallback picks a natural voice on first use
   try {
@@ -30,21 +46,18 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
   let sectionOverlayEl = null;
 
   // Track right-clicked DOM target (penetrating open Shadow DOM) for "Read This Section" (US-12)
-  document.addEventListener(
-    'contextmenu',
-    (e) => {
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : null;
-      const candidate = (path && path[0]) || e.target || null;
-      if (candidate && candidate.nodeType === 1) {
-        if (candidate.id !== 'voxbridge-player-host' && candidate.id !== OVERLAY_ID) {
-          lastContextTarget = candidate;
-        }
-      } else if (candidate && candidate.nodeType === 3 && candidate.parentElement) {
-        lastContextTarget = candidate.parentElement;
+  const onContextMenu = (e) => {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : null;
+    const candidate = (path && path[0]) || e.target || null;
+    if (candidate && candidate.nodeType === 1) {
+      if (candidate.id !== 'voxbridge-player-host' && candidate.id !== OVERLAY_ID) {
+        lastContextTarget = candidate;
       }
-    },
-    true
-  );
+    } else if (candidate && candidate.nodeType === 3 && candidate.parentElement) {
+      lastContextTarget = candidate.parentElement;
+    }
+  };
+  document.addEventListener('contextmenu', onContextMenu, true);
 
   function hideSectionOverlay() {
     if (sectionOverlayEl) {
@@ -344,7 +357,7 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
     await queue.start(text, { config, presetId });
   }
 
-  ext.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  const onRuntimeMessage = (message, _sender, sendResponse) => {
     if (!message || !message.type) return false;
 
     if (message.type === MSG.START_READING) {
@@ -398,5 +411,28 @@ if (!window.__VOXBRIDGE_INITIALIZED__) {
     }
 
     return false;
-  });
+  };
+
+  capturedRuntime?.onMessage?.addListener?.(onRuntimeMessage);
+
+  window.__VOXBRIDGE_INSTANCE__ = {
+    isSameLiveRuntime(incomingRuntime) {
+      try {
+        if (!incomingRuntime || incomingRuntime !== capturedRuntime) return false;
+        if (hadInitialRuntimeId && !capturedRuntime.id) return false;
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    teardown() {
+      try { routeWatcher.stop(); } catch { /* ignore */ }
+      try { hideSectionOverlay(); } catch { /* ignore */ }
+      try { queue.stop(); } catch { /* ignore */ }
+      try { highlighter.clear(); } catch { /* ignore */ }
+      try { player.unmount(); } catch { /* ignore */ }
+      try { document.removeEventListener('contextmenu', onContextMenu, true); } catch { /* ignore */ }
+      try { capturedRuntime?.onMessage?.removeListener?.(onRuntimeMessage); } catch { /* ignore */ }
+    },
+  };
 }

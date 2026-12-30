@@ -3,6 +3,8 @@
  * Completely isolated from host site CSS, auto-adapts to dark/light mode.
  */
 
+import { BUILD_INFO } from '../shared/constants.js';
+
 const HOST_ID = 'voxbridge-player-host';
 
 const PLAYER_CSS = `
@@ -117,12 +119,31 @@ const PLAYER_CSS = `
   .vb-title-group {
     min-width: 0;
   }
+  .vb-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
   .vb-title {
     font-weight: 600;
     font-size: 12.5px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .vb-build {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    color: var(--vb-muted);
+    background: var(--vb-surface);
+    border: 1px solid var(--vb-border);
+    border-radius: 5px;
+    padding: 0 5px;
+    line-height: 1.45;
+    flex-shrink: 0;
+    user-select: text;
+    -webkit-user-select: text;
   }
   .vb-sub {
     font-size: 11px;
@@ -555,7 +576,10 @@ export class FloatingPlayerUI {
           <div class="vb-brand">
             <div class="vb-wave" id="vb-wave"><span></span><span></span><span></span></div>
             <div class="vb-title-group">
-              <div class="vb-title" id="vb-title">VoxBridge TTS</div>
+              <div class="vb-title-row">
+                <div class="vb-title" id="vb-title">VoxBridge TTS</div>
+                <span class="vb-build" id="vb-build"></span>
+              </div>
               <div class="vb-sub" id="vb-sub">Ready</div>
             </div>
           </div>
@@ -620,6 +644,7 @@ export class FloatingPlayerUI {
       header: shadow.querySelector('.vb-header'),
       wave: shadow.getElementById('vb-wave'),
       title: shadow.getElementById('vb-title'),
+      build: shadow.getElementById('vb-build'),
       sub: shadow.getElementById('vb-sub'),
       notice: shadow.getElementById('vb-notice'),
       download: shadow.getElementById('vb-download'),
@@ -645,6 +670,18 @@ export class FloatingPlayerUI {
       presetSelect: shadow.getElementById('vb-preset'),
       chunkModeSelect: shadow.getElementById('vb-chunk-mode'),
     };
+
+    const buildInfo = typeof BUILD_INFO === 'object' && BUILD_INFO ? BUILD_INFO : null;
+    if (this.els.build) {
+      if (buildInfo?.commit) {
+        this.els.build.textContent = buildInfo.commit;
+        this.els.build.title = buildInfo.commitDate
+          ? `${buildInfo.label} · ${buildInfo.commitDate}`
+          : (buildInfo.label || buildInfo.commit);
+      } else {
+        this.els.build.style.display = 'none';
+      }
+    }
 
     this.applyTheme(theme);
     this.bindEvents();

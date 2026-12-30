@@ -233,7 +233,7 @@ def check_fixture(ctx, sw, spec: dict, dump_transcripts: bool) -> dict:
         page.close()
 
 
-def check_hud_and_highlights(ctx, sw):
+def check_hud_and_highlights(ctx, sw, build_info: dict):
     spec = FIXTURES[0]  # wikipedia
     html = (FIXTURES_DIR / spec["file"]).read_text(encoding="utf-8")
     target_url = spec["url"]
@@ -275,8 +275,12 @@ def check_hud_and_highlights(ctx, sw):
                 const hl = CSS.highlights?.get('voxbridge-spoken');
                 const ranges = hl ? Array.from(hl).map(r => r.toString().trim()).filter(Boolean) : [];
                 const noticeSelect = getComputedStyle(sr.getElementById('vb-notice')).userSelect;
-                return { rows, ranges, noticeSelect };
+                const buildCommit = sr.getElementById('vb-build')?.textContent.trim() || '';
+                return { rows, ranges, noticeSelect, buildCommit };
             }"""
+        )
+        assert initial["buildCommit"] == build_info["commit"], (
+            f"HUD #vb-build mismatch: got {initial['buildCommit']!r}, expected {build_info['commit']!r}"
         )
         assert len(initial["rows"]) >= 2, f"Expected >= 2 transcript rows, got {initial['rows']}"
         assert len(initial["ranges"]) >= 1, f"Expected active CSS.highlights range for chunk 0, got {initial['ranges']}"
@@ -378,7 +382,7 @@ def check_hud_and_highlights(ctx, sw):
         page.close()
 
 
-def check_extension_ui(ctx, ext_id: str):
+def check_extension_ui(ctx, ext_id: str, build_info: dict):
     options_errors = []
     options_page = ctx.new_page()
     try:
@@ -388,6 +392,16 @@ def check_extension_ui(ctx, ext_id: str):
 
         preset_count = options_page.locator("#presets-list .item-card").count()
         assert preset_count >= 5, f"Expected >= 5 preset cards in options.html, got {preset_count}"
+        opt_stamp = options_page.evaluate(
+            """() => ({
+                stamp: document.getElementById('options-build-stamp')?.textContent.trim() || '',
+                reloadVisible: Boolean(document.getElementById('btn-reload-ext')?.offsetParent !== null),
+            })"""
+        )
+        assert opt_stamp["stamp"] == build_info["label"], (
+            f"options.html build stamp mismatch: got {opt_stamp['stamp']!r}, expected {build_info['label']!r}"
+        )
+        assert opt_stamp["reloadVisible"] is True, "options.html #btn-reload-ext is not visible"
 
         options_page.locator('button[data-action="edit"][data-id="preset-kokoro-browser"]').click()
         options_page.wait_for_function(
@@ -427,7 +441,7 @@ def check_extension_ui(ctx, ext_id: str):
         assert not options_errors, f"Uncaught pageerror(s) in options.html: {options_errors}"
         print(
             f"  PASS options.html: {preset_count} presets, {editor_info['voiceCount']} voices, "
-            f"{editor_info['modelCount']} models, {provider_count} providers, 3 profiles"
+            f"{editor_info['modelCount']} models, {provider_count} providers, 3 profiles, stamp={opt_stamp['stamp']}"
         )
     finally:
         options_page.close()
@@ -446,11 +460,17 @@ def check_extension_ui(ctx, ext_id: str):
                 presetOptions: document.querySelectorAll('#preset-select option').length,
                 readPageVisible: Boolean(document.getElementById('btn-read-page')?.offsetParent !== null),
                 stopVisible: Boolean(document.getElementById('btn-stop')?.offsetParent !== null),
+                reloadVisible: Boolean(document.getElementById('btn-reload-ext')?.offsetParent !== null),
+                stamp: document.getElementById('popup-build-stamp')?.textContent.trim() || '',
             })"""
         )
         assert popup_info["readPageVisible"] and popup_info["stopVisible"], f"Popup buttons missing: {popup_info}"
+        assert popup_info["reloadVisible"] is True, "popup.html #btn-reload-ext is not visible"
+        assert popup_info["stamp"] == build_info["label"], (
+            f"popup.html build stamp mismatch: got {popup_info['stamp']!r}, expected {build_info['label']!r}"
+        )
         assert not popup_errors, f"Uncaught pageerror(s) in popup.html: {popup_errors}"
-        print(f"  PASS popup.html: {popup_info['presetOptions']} preset options, primary buttons visible")
+        print(f"  PASS popup.html: {popup_info['presetOptions']} preset options, primary buttons & reload visible, stamp={popup_info['stamp']}")
     finally:
         popup_page.close()
 
@@ -487,6 +507,11 @@ def main():
     if not (ext_dir / "manifest.json").is_file():
         print(f"ERROR: Extension manifest not found at {ext_dir / 'manifest.json'} (run python3 scripts/build.py first)", file=sys.stderr)
         sys.exit(1)
+    build_info_path = ext_dir / "build-info.json"
+    if not build_info_path.is_file():
+        print(f"ERROR: build-info.json not found at {build_info_path} (run python3 scripts/build.py first)", file=sys.stderr)
+        sys.exit(1)
+    build_info = json.loads(build_info_path.read_text(encoding="utf-8"))
 
     transcripts = []
     with tempfile.TemporaryDirectory() as user_data_dir:
@@ -527,8 +552,8 @@ def main():
                         transcripts.append(check_fixture(ctx, sw, spec, args.dump_transcripts))
 
                     if not args.fixture:
-                        check_hud_and_highlights(ctx, sw)
-                        check_extension_ui(ctx, ext_id)
+                        check_hud_and_highlights(ctx, sw, build_info)
+                        check_extension_ui(ctx, ext_id, build_info)
             finally:
                 ctx.close()
 

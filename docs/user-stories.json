@@ -176,10 +176,10 @@
       "title": "Persistent Windows development install with one-click rebuild and reload",
       "story": "As a developer testing VoxBridge on Windows, I want the unpacked extension to remain available after closing and reopening my browser or computer, with a simple update/reload workflow after rebuilding, so I do not have to repeatedly browse to and load the package directory.",
       "source": "Provided (user request)",
-      "status": "planned",
-      "statusLabel": "Proposed Backlog",
-      "relatedFiles": ["scripts/build.py", "README.md", "dist/chrome/", "dist/firefox/"],
-      "acceptance": "Provide a documented and/or scripted developer workflow that keeps Chromium development installs persistent, makes rebuild-and-reload one click or one command, clearly handles Firefox's temporary-add-on persistence limitation, and never overwrites user settings or production/browser-store installation paths."
+      "status": "verify",
+      "statusLabel": "Scripts, Reload Button & Guide Built · Verify on Windows",
+      "relatedFiles": ["scripts/build.py", "scripts/dev-rebuild.ps1", "scripts/dev-rebuild.cmd", "src/popup/popup.html", "src/popup/popup.js", "src/options/options.html", "src/options/options.js", "src/content/content.js", "src/content/player-ui.js", "README.md"],
+      "acceptance": "Built in-place dist/ updates, deterministic commit/version stamping (build-info.json + Chrome version_name + Popup/Options/HUD badges), 1-click in-popup/options Reload Extension button preserving storage.local, reload-resilient content.js teardown/re-init without page F5, scripts/dev-rebuild.{ps1,cmd} (including -RunFirefox via web-ext), and documented Chromium/Firefox persistence options in README.md. Ready for Windows verification."
     },
     {
       "id": "US-19",

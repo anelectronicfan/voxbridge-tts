@@ -100,12 +100,27 @@ def check_manifests_and_vendor():
             for script in m["background"].get("scripts", []):
                 assert (d / script).is_file(), f"firefox: missing background script {script}"
             assert "offscreen" not in m.get("permissions", []), "firefox: should not request offscreen"
+            assert "version_name" not in m, "firefox: manifest should not set Chromium-only version_name"
             assert "gecko" in m.get("browser_specific_settings", {}), "firefox: missing gecko settings"
             assert "gecko_android" in m.get("browser_specific_settings", {}), "firefox: missing gecko_android settings"
             assert (
                 m["browser_specific_settings"]["gecko_android"].get("strict_min_version") == "120.0"
             ), "firefox: gecko_android strict_min_version != 120.0"
         checks += 1
+
+    # Verify build provenance metadata matches across targets and Chrome version_name
+    chrome_bi_path = DIST / "chrome" / "build-info.json"
+    firefox_bi_path = DIST / "firefox" / "build-info.json"
+    assert chrome_bi_path.is_file() and firefox_bi_path.is_file(), "Missing build-info.json in dist/"
+    chrome_bi = json.loads(chrome_bi_path.read_text(encoding="utf-8"))
+    firefox_bi = json.loads(firefox_bi_path.read_text(encoding="utf-8"))
+    assert chrome_bi == firefox_bi, "Chrome and Firefox build-info.json differ"
+    assert chrome_bi.get("commit") and chrome_bi.get("label"), f"Incomplete build-info.json: {chrome_bi}"
+    chrome_manifest = json.loads((DIST / "chrome" / "manifest.json").read_text(encoding="utf-8"))
+    assert chrome_manifest.get("version_name") == chrome_bi["label"], (
+        f"chrome: version_name {chrome_manifest.get('version_name')!r} != build-info label {chrome_bi['label']!r}"
+    )
+    checks += 1
 
     # Verify packaged archives are valid zip files
     for archive_name in ("voxbridge-chrome.zip", "voxbridge-firefox.xpi"):
@@ -115,6 +130,7 @@ def check_manifests_and_vendor():
             names = set(zf.namelist())
             assert "manifest.json" in names, f"{archive_name}: missing manifest.json"
             assert "content/content.bundle.js" in names, f"{archive_name}: missing content.bundle.js"
+            assert "build-info.json" in names, f"{archive_name}: missing build-info.json"
         checks += 1
 
     # Verify bundled Kokoro runtime consistency if present
@@ -240,6 +256,18 @@ def check_bundler_guards():
     decls = build_mod.extract_top_level_declarations(sample_code)
     assert decls == ["TOP_A", "topB", "topC", "topFn", "topAsync", "TopClass"], f"Unexpected decls: {decls}"
     checks += 1
+
+    # BUILD_INFO stamping replaces placeholder and rejects files missing BUILD_INFO
+    fake_info = {"version": "1.0.0", "commit": "abc1234", "dirty": False, "commitDate": "2026-12-30T00:00:00Z", "label": "v1.0.0 (abc1234)"}
+    stamped = build_mod.stamp_build_info_js("export const BUILD_INFO = {\n  commit: 'dev'\n};", fake_info)
+    assert '"commit": "abc1234"' in stamped and "export const BUILD_INFO = {" in stamped, f"Unexpected stamped output: {stamped!r}"
+    checks += 1
+    try:
+        build_mod.stamp_build_info_js("export const OTHER = 1;", fake_info)
+    except ValueError:
+        checks += 1
+    else:
+        raise AssertionError("stamp_build_info_js failed to reject missing BUILD_INFO declaration")
 
     # Chrome and Firefox content bundles exist, are identical, and match build_content_bundle()
     expected_bundle = build_mod.build_content_bundle()
@@ -3464,9 +3492,14 @@ async function testShippedContentBundleSuite() {
     delete globalThis.Highlight;
     globalThis.chrome = {
       runtime: {
+        id: 'voxbridge-old-runtime',
         lastError: null,
         onMessage: {
           addListener: (fn) => onMessageListeners.push(fn),
+          removeListener: (fn) => {
+            const idx = onMessageListeners.indexOf(fn);
+            if (idx >= 0) onMessageListeners.splice(idx, 1);
+          },
         },
         sendMessage(msg, cb) {
           const reply = msg?.type === 'VOXBRIDGE_GET_CONFIG'
@@ -3529,6 +3562,7 @@ async function testShippedContentBundleSuite() {
       head,
       body,
       addEventListener: () => {},
+      removeEventListener: () => {},
       getElementById(id) {
         if (id === 'voxbridge-player-host') return mountedHost;
         return body.querySelector('#' + id);
@@ -3540,6 +3574,7 @@ async function testShippedContentBundleSuite() {
     };
 
     const bundleCode = read(ROOT + '/dist/chrome/content/content.bundle.js');
+    const buildInfo = JSON.parse(read(ROOT + '/dist/chrome/build-info.json'));
     new Function(bundleCode)();
     assertEq(globalThis.window.__VOXBRIDGE_INITIALIZED__, true, 'Shipped bundle sets __VOXBRIDGE_INITIALIZED__');
     assertEq(onMessageListeners.length, 1, 'Shipped bundle registers exactly one runtime.onMessage listener');
@@ -3591,6 +3626,11 @@ async function testShippedContentBundleSuite() {
     });
     assertEq(startRes?.ok, true, 'Shipped bundle START_READING resolves ok');
     assert(Boolean(mountedHost), 'Shipped bundle START_READING mounts #voxbridge-player-host');
+    assertEq(
+      mountedHost?.shadowRoot?.getElementById('vb-build')?.textContent,
+      buildInfo.commit,
+      'Shipped bundle HUD displays stamped commit hash in #vb-build'
+    );
     assertEq(spokenUtterances.length, 1, 'Shipped bundle START_READING speaks sentence 1');
     assertEq(spokenUtterances[0].text, 'Shipped bundle sentence one.', 'Shipped bundle speaks exact first chunk');
     assert(activeIntervals.size > 0, 'Shipped bundle starts SpaRouteWatcher interval');
@@ -3609,7 +3649,48 @@ async function testShippedContentBundleSuite() {
     const stoppedState = await sendToContent({ type: 'VOXBRIDGE_GET_TAB_STATE' });
     assertEq(stoppedState?.status, 'idle', 'Shipped bundle status returns to idle after stop');
 
-    print('  PASS: Shipped content.bundle.js init, idempotency, EXTRACT_PREVIEW, START_READING, and STOP_READING verified');
+    // Extension reload recovery: start reading so HUD + SpaRouteWatcher are active,
+    // then swap globalThis.chrome with a fresh runtime object and re-execute the bundle.
+    await sendToContent({
+      type: 'VOXBRIDGE_START_READING',
+      payload: {
+        mode: 'selection',
+        selectionText: 'Stale runtime sentence.',
+        presetId: 'preset-webspeech',
+      },
+    });
+    assert(Boolean(mountedHost) && activeIntervals.size > 0, 'Reload test setup mounted HUD and watcher');
+    const reloadedListeners = [];
+    globalThis.chrome = {
+      runtime: {
+        id: 'voxbridge-reloaded-runtime',
+        lastError: null,
+        onMessage: {
+          addListener: (fn) => reloadedListeners.push(fn),
+          removeListener: () => {},
+        },
+        sendMessage: (_msg, cb) => {
+          const reply = { ok: true, config: mockConfig };
+          if (typeof cb === 'function') {
+            Promise.resolve().then(() => cb(reply));
+            return undefined;
+          }
+          return Promise.resolve(reply);
+        },
+      },
+    };
+    new Function(bundleCode)();
+    assertEq(mountedHost, null, 'Reloaded bundle tears down stale HUD without page refresh');
+    assertEq(activeIntervals.size, 0, 'Reloaded bundle clears stale SpaRouteWatcher interval');
+    assertEq(onMessageListeners.length, 0, 'Reloaded bundle unregisters old runtime.onMessage listener');
+    assertEq(reloadedListeners.length, 1, 'Reloaded bundle registers fresh runtime.onMessage listener');
+    const reloadedState = await new Promise((resolve) => {
+      reloadedListeners[0]({ type: 'VOXBRIDGE_GET_TAB_STATE' }, {}, (res) => resolve(res));
+    });
+    assertEq(reloadedState?.ok, true, 'Reloaded bundle responds ok to GET_TAB_STATE');
+    assertEq(reloadedState?.status, 'idle', 'Reloaded bundle starts cleanly in idle state');
+
+    print('  PASS: Shipped content.bundle.js init, idempotency, build stamp, EXTRACT_PREVIEW, START/STOP & reload recovery verified');
   } finally {
     if (prevBrowser === undefined) delete globalThis.browser; else globalThis.browser = prevBrowser;
     if (prevChrome === undefined) delete globalThis.chrome; else globalThis.chrome = prevChrome;
