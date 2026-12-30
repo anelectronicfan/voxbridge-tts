@@ -537,8 +537,10 @@ async function testKokoroSuite() {
   const mod = new Function(
     stripEsm('src/shared/browser-api.js') + '\n' +
     stripEsm('src/shared/constants.js') + '\n' +
+    stripEsm('src/providers/kokoro-engine.js') + '\n' +
     stripEsm('src/providers/kokoro-browser.js') + '\n' +
-    'return { resolveKokoroDeviceAndDtype, encodeFloat32ToWavBlob, enqueueKokoroInference, cancelKokoroRequests, clampKokoroSpeed, ensureDirectKokoroModel, resetDirectKokoroModelForTest, inspectKokoroAudioSamples, runKokoroGenerateWithGuard };'
+    stripEsm('src/offscreen/offscreen.js') + '\n' +
+    'return { resolveKokoroDeviceAndDtype, encodeFloat32ToWavBlob, enqueueKokoroInference, cancelKokoroRequests, clampKokoroSpeed, ensureDirectKokoroModel, resetDirectKokoroModelForTest, inspectKokoroAudioSamples, runKokoroGenerateWithGuard, createKokoroSession, createKokoroQueue, createOffscreenMessageHandler };'
   )();
 
   // WebGPU must ALWAYS force fp32 regardless of requested quantization
@@ -780,7 +782,143 @@ async function testKokoroSuite() {
   assertEq(healthyFallbackCalls, 0, 'DR-014: healthy WebGPU run does not trigger WASM fallback');
   assertEq(guardedOk.fellBackToWasm, false, 'DR-014: healthy WebGPU run returns fellBackToWasm=false');
 
-  print('  PASS: Kokoro precision rules, 16-bit PCM WAV, speed clamping, fallback cache, WebGPU guard & stale-queue superseding verified');
+  // Phase 3a: Shared createKokoroSession().synthesize() persists WASM session across subsequent chunks after mid-session WebGPU failover
+  {
+    const session = mod.createKokoroSession();
+    const sessionLoads = [];
+    let webGpuGenCalls = 0;
+    let wasmGenCalls = 0;
+    const sessionGpu = {
+      pushErrorScope: () => {},
+      popErrorScope: async () => ({ message: 'Invalid ConvTranspose2D bind group' }),
+      addEventListener: () => {},
+    };
+    const sessionImport = async () => ({
+      env: { backends: { onnx: { wasm: {}, webgpu: { device: sessionGpu } } } },
+      KokoroTTS: {
+        from_pretrained: async (_id, opts) => {
+          sessionLoads.push(`${opts.device}|${opts.dtype}`);
+          if (opts.device === 'webgpu') {
+            return {
+              generate: async () => {
+                webGpuGenCalls++;
+                return { audio: healthySamples, sampling_rate: 24000 };
+              },
+            };
+          }
+          return {
+            generate: async () => {
+              wasmGenCalls++;
+              return { audio: healthySamples, sampling_rate: 24000 };
+            },
+          };
+        },
+      },
+    });
+
+    const chunk1 = await session.synthesize({
+      requestedDevice: 'auto',
+      requestedDtype: 'q8',
+      voice: 'af_heart',
+      speed: 2.0,
+      text: 'Card 56 triggers WebGPU validation error.',
+      importModule: sessionImport,
+    });
+    assert(Boolean(chunk1.audioBase64) && chunk1.mimeType === 'audio/wav', 'Session synthesize returns base64 WAV on failover');
+    assertEq(chunk1.generatedSpeed, 1.25, 'Session synthesize clamps 2.0x speed to 1.25x');
+    assert(Boolean(chunk1.notice) && chunk1.notice.includes('WASM'), 'Chunk 1 surfaces WebGPU->WASM failover notice');
+    assertEq(session.getState().activeDevice, 'wasm', 'Session activeDevice switches permanently to wasm');
+
+    const chunk2 = await session.synthesize({
+      requestedDevice: 'auto',
+      requestedDtype: 'q8',
+      voice: 'af_heart',
+      speed: 1.0,
+      text: 'Card 57 stays cleanly on cached WASM.',
+      importModule: sessionImport,
+    });
+    assert(Boolean(chunk2.audioBase64) && !chunk2.notice, 'Chunk 2 synthesizes cleanly on cached WASM with no repeat error notice');
+    assertEq(sessionLoads.join(','), 'webgpu|fp32,wasm|q8', 'Session loads WebGPU once, fails over to WASM once, and reuses WASM on Chunk 2');
+    assertEq(webGpuGenCalls, 1, 'WebGPU generate is never retried after mid-session failover');
+    assertEq(wasmGenCalls, 2, 'WASM generate serves both the failover retry and Chunk 2');
+  }
+
+  // Phase 3a: Offscreen message handler lifecycle (progress routing, synthesis, cancel, unload)
+  {
+    const progressSent = [];
+    let offscreenGenCalls = 0;
+    let releaseFirstOffscreen = null;
+    let markFirstOffscreen = null;
+    const firstOffscreenInFlight = new Promise((r) => { markFirstOffscreen = r; });
+
+    const mockOffscreenRuntime = {
+      sendMessage(msg) {
+        progressSent.push(msg);
+        return Promise.resolve({ ok: true });
+      },
+    };
+    const offscreenImport = async () => ({
+      env: { backends: { onnx: { wasm: {} } } },
+      KokoroTTS: {
+        from_pretrained: async (_id, opts) => {
+          opts.progress_callback?.({ status: 'downloading', file: 'model_quantized.onnx', progress: 42.4 });
+          return {
+            generate: async (txt) => {
+              offscreenGenCalls++;
+              if (txt === 'Hold first') {
+                markFirstOffscreen();
+                await new Promise((r) => { releaseFirstOffscreen = r; });
+              }
+              return { audio: healthySamples, sampling_rate: 24000 };
+            },
+          };
+        },
+      },
+    });
+
+    const handler = mod.createOffscreenMessageHandler({
+      runtime: mockOffscreenRuntime,
+      importModule: offscreenImport,
+    });
+    const sendOffscreen = (msg) =>
+      new Promise((resolve) => {
+        const isAsync = handler(msg, {}, (res) => resolve(res));
+        if (!isAsync) Promise.resolve().then(() => resolve(undefined));
+      });
+
+    assertEq(handler({ type: 'VOXBRIDGE_KOKORO_SYNTHESIZE' }, {}, () => {}), false, 'Offscreen handler ignores messages without target=offscreen');
+
+    const pFirst = sendOffscreen({
+      type: 'VOXBRIDGE_KOKORO_SYNTHESIZE',
+      target: 'offscreen',
+      payload: { text: 'Hold first', voice: 'af_heart', speed: 1.0, device: 'wasm', dtype: 'q8', clientId: 'tab-77', token: 1, tabId: 77 },
+    });
+    await firstOffscreenInFlight;
+    const pStale = sendOffscreen({
+      type: 'VOXBRIDGE_KOKORO_SYNTHESIZE',
+      target: 'offscreen',
+      payload: { text: 'Stale second', voice: 'af_heart', speed: 1.0, device: 'wasm', dtype: 'q8', clientId: 'tab-77', token: 2, tabId: 77 },
+    });
+    const cancelAck = await new Promise((resolve) => {
+      handler({ type: 'VOXBRIDGE_KOKORO_CANCEL', target: 'offscreen', payload: { clientId: 'tab-77', token: 3 } }, {}, resolve);
+    });
+    assertEq(cancelAck?.ok, true, 'Offscreen KOKORO_CANCEL responds ok synchronously');
+
+    releaseFirstOffscreen();
+    const [resFirst, resStale] = await Promise.all([pFirst, pStale]);
+    assertEq(resFirst?.ok, true, 'Offscreen KOKORO_SYNTHESIZE resolves ok');
+    assert(Boolean(resFirst?.audioBase64) && resFirst?.mimeType === 'audio/wav', 'Offscreen KOKORO_SYNTHESIZE returns WAV payload');
+    assertEq(progressSent.length, 1, 'Offscreen progress callback emits KOKORO_PROGRESS');
+    assertEq(progressSent[0]?.targetTabId, 77, 'Offscreen KOKORO_PROGRESS forwards targetTabId 77');
+    assertEq(progressSent[0]?.payload?.progress, 42, 'Offscreen KOKORO_PROGRESS rounds progress percentage');
+    assertEq(resStale?.ok === true && resStale?.cancelled === true, true, 'Offscreen cancelled request returns { ok: true, cancelled: true }');
+    assertEq(offscreenGenCalls, 1, 'Offscreen cancelled queued request never invokes ONNX generate');
+
+    const unloadRes = await sendOffscreen({ type: 'VOXBRIDGE_KOKORO_UNLOAD', target: 'offscreen' });
+    assertEq(unloadRes?.ok, true, 'Offscreen KOKORO_UNLOAD resolves ok');
+  }
+
+  print('  PASS: Shared Kokoro engine, precision rules, WAV encoding, WebGPU failover persistence & offscreen adapter verified');
 }
 
 // ============================================================================
