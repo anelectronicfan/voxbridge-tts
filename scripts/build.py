@@ -29,7 +29,12 @@ CONTENT_BUNDLE_ORDER = [
     SRC / "content" / "site-rules.js",
     SRC / "content" / "readability.js",
     SRC / "content" / "highlighter.js",
+    SRC / "content" / "playback-config.js",
+    SRC / "content" / "route-watcher.js",
+    SRC / "content" / "media-session.js",
+    SRC / "content" / "audio-output.js",
     SRC / "content" / "audio-queue.js",
+    SRC / "content" / "player-assets.js",
     SRC / "content" / "player-ui.js",
     SRC / "content" / "content.js",
 ]
