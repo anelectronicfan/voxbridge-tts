@@ -2,71 +2,87 @@
 name: debug-artefact-analyst
 description: >-
   Use this skill when processing, triaging, or analyzing VoxBridge TTS screen
-  recordings (.mp4, .mkv, .mov, .webm) or screenshots from
-  `../voxbridge user debug artefacts/` (or user-uploaded media) into compact
-  Git-tracked debug reports (`docs/debug-reports/DR-NNN-*.md`).
+  recordings (.mp4, .mkv, .mov, .webm), standalone voice memos, or screenshots
+  routed via `debug-artefact-suite` (`C:\repos\debug-inbox` /
+  `C:\repos\debug-artefact-store`) into compact Git-tracked debug reports
+  (`docs/debug-reports/DR-NNN-*.md`).
 ---
 
-# VoxBridge Debug Artefact Analyst (Gen 2 Standard)
+# VoxBridge Debug Artefact Analyst (Phase B — Shared Suite Consumer)
 
-Distills large screen recordings and screenshots into concise, Git-tracked
-Markdown reports (`docs/debug-reports/DR-NNN-*.md`) using budgeted `ffmpeg`
-packets and isolated read-only subagents so the main conversation stays at
-**0 MB inline media**.
+Distills screen recordings, voice memos, and screenshots into concise,
+Git-tracked Markdown reports (`docs/debug-reports/DR-NNN-*.md`) by consuming
+reusable evidence packets from the standalone **`debug-artefact-suite`**
+(`das`) and analyzing bounded media windows inside isolated read-only
+subagents so the main conversation stays at **0 MB inline media**.
+
+> **Compatibility:** `scripts/process-debug-artefacts.py` is a thin shim over
+> `das`. Pass `--legacy` (or run on a machine without `das`) to fall back to
+> the untouched local `extract_debug_media.py`.
 
 ## Workflow
 
-1. **Discover pending artefacts & next `DR-NNN` ID**
-   - Windows (PowerShell):
-     `.\.venv-gpu\Scripts\python.exe scripts\process-debug-artefacts.py --scan`
-   - macOS / Linux / Cloud VM:
-     `python3 scripts/process-debug-artefacts.py --scan`
-   - Optional overrides: `--dir <folder>` or `VOXBRIDGE_ARTEFACTS_DIR`.
-   - Matching normalizes Unicode spaces (including macOS QuickTime `U+202F`).
+1. **Discover pending artefacts, VoxBridge queue & next `DR-NNN` ID**
+   - `python scripts\process-debug-artefacts.py --scan`
+   - Prints VoxBridge's next `DR-NNN` ID, scans `C:\repos\debug-inbox` (override
+     with `--dir <folder>` or `VOXBRIDGE_ARTEFACTS_DIR`), and lists VoxBridge's
+     `pending_review` handoffs from `C:\repos\debug-artefact-store`.
+   - Queue only: `python scripts\process-debug-artefacts.py --queue`
 
-2. **Extract compact debug packets** (`.debug-packets/<slug>/`, gitignored)
-   - Run `./scripts/extract_debug_media.py --all-pending` (or via
-     `scripts/process-debug-artefacts.py --all-pending`, or pass specific files).
-   - Generates:
-     - `packet.json` & `SUMMARY.md` (metadata, volume levels, silence gaps
-       `>= 2.5s`, subagent windows, tile timestamps, budget totals).
-     - Mono `16 kHz 32 kbps` MP3 chunks (`<= 4 min` each).
-     - `3×3` JPEG contact sheets (`scale=466:-2`, `-q:v 6`, width `<= 1398px`).
-     - Optional `transcript.txt` / `transcript.json` via `faster-whisper` on
-       Windows RTX 5080 (`cuda`/`float16`) when `.venv-gpu` is installed.
-   - Add `--scene-frames` if you need crisp single frames for UI banners.
+2. **Ingest, route & dispatch via `debug-artefact-suite`**
+   - Run `python scripts\process-debug-artefacts.py --all-pending` (or pass
+     specific file paths). `--scene-frames` is enabled by default for OCR; pass
+     `--no-scene-frames` to skip.
+   - Generates content-addressed packets in
+     `C:\repos\debug-artefact-store\packets\<artifact_id>\`:
+     - `packet.json` & `SUMMARY.md` (multi-stream metadata, volume, silence gaps
+       `>= 2.5s`, stream-aware window plan `<= 3.5 MB` each, `correlated_artifacts`).
+     - Per-stream mono `16 kHz 32 kbps` MP3 chunks (`audio_s0_*`, `audio_s1_*`, ...).
+     - `3×3` JPEG contact sheets + scene/periodic fallback frames + `ocr.json`.
+     - Independent per-stream local ASR (`transcript_s0.{json,txt}`,
+       `transcript_s1.{json,txt}`, and non-conflating `transcript_merged.txt`).
+     - Optional `correlated_telemetry` (NVIDIA CSVs or `das telemetry-ring`
+       sidecars aligned to video-relative `MM:SS`).
+   - Do **not** re-run media extraction if a packet already exists.
 
 3. **Pre-triage before writing reports (avoid junk DRs)**
    - **Silent false-starts:** If `packet.json` sets
-     `likely_silent_false_start: true` (`< 25s` and `max_volume_db <= -60 dB`),
-     skip creating a `DR-NNN` file and report it briefly in chat.
-   - **Non-runtime screenshots:** Inspect `screenshot_compact.jpg` in a read-only
-     subagent; skip OS/IDE/GitHub setup captures that do not show VoxBridge.
+     `likely_silent_false_start: true` (all audio streams silent & `< 25s`),
+     skip creating a `DR-NNN` file and acknowledge with `--status dismissed`.
+   - **Non-runtime screenshots / false-positive OCR routes:** Inspect
+     `screenshot_compact.jpg` or `scene_frames/` in a read-only subagent; if
+     unrelated to VoxBridge (e.g., sidebar text match), dismiss via `--ack` or
+     override via `das override`.
 
 4. **Analyze inside isolated read-only subagents (`<= 3.5 MB` media each)**
    - **Never load MP3s or contact sheets directly into the main conversation.**
    - Delegate each window in `packet.json["windows"]` to a read-only `research`
-     subagent (run multiple subagents in parallel for `> 10 min` videos).
+     subagent (run multiple subagents in parallel for multi-window videos).
    - Instruct each subagent to:
      - Read all `audio_chunks` and `contact_sheets` for its assigned window (and
-       `transcript.txt` only as a searchable index, if present).
+       `transcript_merged.txt` / `transcript_sN.txt` only as searchable indexes).
      - **Mandatory multimodal audio listening:** Do NOT rely on Whisper text
        alone — ASR hides 2x onset syllable clipping, robotic artifacts, Kokoro
        vs. Browser Voice fallback shifts, and subtle pause gaps.
-     - **Add the window start offset** (from `offset_note` in `packet.json`) to
-       every intra-chunk time so all timestamps are **absolute `MM:SS`**.
+     - Keep streams separated (`[s0]`, `[s1]`, ...) and **add the window start
+       offset** so all timestamps are **absolute `MM:SS`**.
      - Check every item in [voxbridge-qa-checklist.md](./references/voxbridge-qa-checklist.md).
      - Separate VoxBridge TTS narration from tester/friend mic or Discord
-       commentary (label speakers, quote key observations with `MM:SS`, note
-       off-topic chatter ranges briefly).
+       commentary (label speakers, quote key observations with `MM:SS`,
+       summarize off-topic chatter briefly).
+     - Review `correlated_telemetry` anomalies (if present) for CPU/GPU/VRAM
+       context alongside audio stalls.
 
-5. **Write the debug report & update tracking metadata**
+5. **Write the debug report, update stories & close the queue item**
    - Use [TEMPLATE.md](../../../docs/debug-reports/TEMPLATE.md) and save as
      `docs/debug-reports/DR-NNN-YYYY-MM-DD-<browser>-<slug>.md`.
    - Always include `## Spoken Commentary & Feedback` (write
      `None (no voice commentary captured)` if only TTS/silence is present).
    - Update `docs/user-stories.json` statuses/acceptance notes when new bugs,
      verifications, or feature requests emerge.
+   - Acknowledge the handoff in the shared store:
+     `python scripts\process-debug-artefacts.py --ack <artifact_id> --status reported --report-ref docs/debug-reports/DR-NNN-...md`
+     (or `--status dismissed --reason "..."`).
    - **Do NOT edit `src/` or delete raw recordings during triage.**
 
 6. **Commit & verify snapshot hook**

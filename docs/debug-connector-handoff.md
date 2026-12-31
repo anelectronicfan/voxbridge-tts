@@ -34,3 +34,9 @@ Preserve the current `debug-artefact-analyst` skill's QA checklist, DR numbering
 
 - Branch `chore/das-connector-validation` adds `.agents/debug-profile.json` (`write_policy: "handoff_only"`, `require_acoustic_listening: true`) for enrollment into the standalone `debug-artefact-suite` (`anelectronicfan/debug-artefact-suite`).
 - Existing `scripts/process-debug-artefacts.py` and `.agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py` remain **unchanged** and active until side-by-side validation is signed off.
+
+## Phase B shim status (2026-12-31)
+
+- Branch `chore/das-phase-b-shim` converts `scripts/process-debug-artefacts.py` into a thin compatibility shim over `debug-artefact-suite` (`das`), adding `--queue` and `--ack` while preserving `--scan`, `--all-pending`, `--dir`, and `VOXBRIDGE_ARTEFACTS_DIR`.
+- `.agents/debug-profile.json` is live on `main` (`b5b2237`) and enrolled in `C:\repos\debug-artefact-store\config.json`.
+- `.agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py` remains **untouched** as an automatic fallback (`--legacy` or when `das` is unavailable) until Phase C sign-off.
