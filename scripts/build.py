@@ -26,6 +26,7 @@ CONTENT_BUNDLE_ORDER = [
     SRC / "shared" / "browser-api.js",
     SRC / "shared" / "constants.js",
     SRC / "shared" / "text-processing.js",
+    SRC / "content" / "site-rules.js",
     SRC / "content" / "readability.js",
     SRC / "content" / "highlighter.js",
     SRC / "content" / "audio-queue.js",

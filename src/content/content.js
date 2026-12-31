@@ -39,6 +39,7 @@ if (!sameLiveRuntime) {
 
   const OVERLAY_ID = 'voxbridge-section-overlay';
   const highlighter = new PageHighlighter();
+  let lastHighlightedIndex = -1;
   let lastConfig = null;
   let lastContextTarget = null;
   let pageSections = [];
@@ -129,7 +130,8 @@ if (!sameLiveRuntime) {
       if (!player.host) return;
       hideSectionOverlay();
       queue.invalidateForRouteChange();
-      highlighter.clear();
+      lastHighlightedIndex = -1;
+      highlighter.destroy();
       pageSections = [];
       activeSectionId = null;
       player.setSections([], null, '');
@@ -148,7 +150,8 @@ if (!sameLiveRuntime) {
     onStopPlayback: () => {
       hideSectionOverlay();
       queue.stop();
-      highlighter.clear();
+      lastHighlightedIndex = -1;
+      highlighter.destroy();
     },
     onPrev: () => queue.prev(),
     onNext: () => queue.next(),
@@ -178,7 +181,8 @@ if (!sameLiveRuntime) {
       routeWatcher.stop();
       hideSectionOverlay();
       queue.stop();
-      highlighter.clear();
+      lastHighlightedIndex = -1;
+      highlighter.destroy();
     },
     onOpenOptions: () => {
       sendRuntimeMessage({ type: MSG.OPEN_OPTIONS }).catch(() => {});
@@ -189,9 +193,16 @@ if (!sameLiveRuntime) {
     onStateChange: (state) => {
       player.update(state);
     },
-    onSentenceChange: (_idx, sentence) => {
+    onSentenceChange: (idx, sentence) => {
+      if (idx < 0 || !sentence) {
+        lastHighlightedIndex = -1;
+        highlighter.clear();
+        return;
+      }
       const enabled = lastConfig?.settings?.highlightSpoken !== false;
-      highlighter.highlightSentence(sentence, enabled);
+      const allowBackward = lastHighlightedIndex >= 0 && idx <= lastHighlightedIndex;
+      lastHighlightedIndex = idx;
+      highlighter.highlightSentence(sentence, enabled, { index: idx, allowBackward });
     },
     onNotice: (notice) => {
       player.showNotice(notice);
@@ -217,10 +228,11 @@ if (!sameLiveRuntime) {
       return;
     }
 
+    lastHighlightedIndex = -1;
     if (config.settings?.highlightSpoken !== false) {
-      highlighter.indexRoot(highlightRoot);
+      highlighter.indexRoot(highlightRoot, config.settings);
     } else {
-      highlighter.clear();
+      highlighter.destroy();
     }
 
     await queue.start(text, { config, presetId });
@@ -348,10 +360,11 @@ if (!sameLiveRuntime) {
       return;
     }
 
+    lastHighlightedIndex = -1;
     if (config.settings?.highlightSpoken !== false) {
-      highlighter.indexRoot(highlightRoot);
+      highlighter.indexRoot(highlightRoot, config.settings);
     } else {
-      highlighter.clear();
+      highlighter.destroy();
     }
 
     await queue.start(text, { config, presetId });
@@ -375,7 +388,8 @@ if (!sameLiveRuntime) {
       routeWatcher.stop();
       hideSectionOverlay();
       queue.stop();
-      highlighter.clear();
+      lastHighlightedIndex = -1;
+      highlighter.destroy();
       player.unmount();
       sendResponse({ ok: true });
       return false;
@@ -429,7 +443,7 @@ if (!sameLiveRuntime) {
       try { routeWatcher.stop(); } catch { /* ignore */ }
       try { hideSectionOverlay(); } catch { /* ignore */ }
       try { queue.stop(); } catch { /* ignore */ }
-      try { highlighter.clear(); } catch { /* ignore */ }
+      try { lastHighlightedIndex = -1; highlighter.destroy(); } catch { /* ignore */ }
       try { player.unmount(); } catch { /* ignore */ }
       try { document.removeEventListener('contextmenu', onContextMenu, true); } catch { /* ignore */ }
       try { capturedRuntime?.onMessage?.removeListener?.(onRuntimeMessage); } catch { /* ignore */ }
