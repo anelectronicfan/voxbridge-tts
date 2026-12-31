@@ -8,7 +8,9 @@ import {
   detectPageSections,
 } from './readability.js';
 import { PageHighlighter } from './highlighter.js';
-import { AudioQueue, SpaRouteWatcher, resolveEffectiveChunking } from './audio-queue.js';
+import { AudioQueue } from './audio-queue.js';
+import { SpaRouteWatcher } from './route-watcher.js';
+import { resolveEffectiveChunking } from './playback-config.js';
 import { FloatingPlayerUI } from './player-ui.js';
 
 const prevInstance = window.__VOXBRIDGE_INSTANCE__ || null;

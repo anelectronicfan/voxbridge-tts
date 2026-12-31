@@ -976,9 +976,33 @@ async function testAudioQueueSuite() {
     stripEsm('src/shared/browser-api.js') + '\n' +
     stripEsm('src/shared/constants.js') + '\n' +
     stripEsm('src/shared/text-processing.js') + '\n' +
+    stripEsm('src/content/playback-config.js') + '\n' +
+    stripEsm('src/content/route-watcher.js') + '\n' +
+    stripEsm('src/content/media-session.js') + '\n' +
+    stripEsm('src/content/audio-output.js') + '\n' +
     stripEsm('src/content/audio-queue.js') + '\n' +
-    'return { AudioQueue, SpaRouteWatcher, createDefaultConfig, CHUNKING_MODES };'
+    'return { AudioQueue, SpaRouteWatcher, createDefaultConfig, CHUNKING_MODES, clampPlaybackRate, resolvePlaybackPreset, pickWebSpeechVoice, mapQueueStatusToPlaybackState };'
   )();
+
+  // 5-3c: Extracted helper modules (playback-config / audio-output / media-session)
+  assertEq(mod.clampPlaybackRate(9), 2.5, '3c: clampPlaybackRate caps at 2.5');
+  assertEq(mod.clampPlaybackRate(0.1), 0.5, '3c: clampPlaybackRate floors at 0.5');
+  assertEq(mod.clampPlaybackRate('abc'), 1.0, '3c: clampPlaybackRate defaults non-numeric to 1.0');
+  const nullPreset = mod.resolvePlaybackPreset(null, 'x');
+  assert(nullPreset.preset === null && nullPreset.provider === null, '3c: resolvePlaybackPreset is null-safe');
+  const cfg3c = mod.createDefaultConfig();
+  const resolved3c = mod.resolvePlaybackPreset(cfg3c, 'missing-preset');
+  assertEq(resolved3c.preset?.id, cfg3c.defaultPresetId, '3c: resolvePlaybackPreset falls back to default preset');
+  const voices3c = [
+    { name: 'Albert', lang: 'en-US', default: true },
+    { name: 'Samantha', lang: 'en-US' },
+    { name: 'Custom', voiceURI: 'custom-uri', lang: 'fr-FR' },
+  ];
+  assertEq(mod.pickWebSpeechVoice(voices3c, '')?.name, 'Samantha', '3c: pickWebSpeechVoice prefers natural voice over novelty');
+  assertEq(mod.pickWebSpeechVoice(voices3c, 'custom-uri')?.name, 'Custom', '3c: pickWebSpeechVoice honours preferred voiceURI');
+  assertEq(mod.pickWebSpeechVoice([], 'x'), null, '3c: pickWebSpeechVoice returns null for empty list');
+  assertEq(mod.mapQueueStatusToPlaybackState('loading'), 'paused', '3c: loading maps to paused playbackState');
+  assertEq(mod.mapQueueStatusToPlaybackState('ended'), 'none', '3c: ended maps to none playbackState');
 
   // 5a: Fallback from Kokoro preset (voice="af_heart") must pick Samantha, NOT Albert or null
   const notices = [];
@@ -3081,6 +3105,10 @@ async function testAndroidMobileSuite() {
       stripEsm('src/shared/browser-api.js') + '\n' +
       stripEsm('src/shared/constants.js') + '\n' +
       stripEsm('src/shared/text-processing.js') + '\n' +
+      stripEsm('src/content/playback-config.js') + '\n' +
+      stripEsm('src/content/route-watcher.js') + '\n' +
+      stripEsm('src/content/media-session.js') + '\n' +
+      stripEsm('src/content/audio-output.js') + '\n' +
       stripEsm('src/content/audio-queue.js') + '\n' +
       'return { AudioQueue, createDefaultConfig };'
     )();
@@ -3166,10 +3194,10 @@ async function testAndroidMobileSuite() {
     if (holdResolve) holdResolve();
 
     // 8d: Touch CSS, drag clamping & touch-safe Section Switcher chips
-    const playerUiSrc = read(ROOT + '/src/content/player-ui.js');
+    const playerUiSrc = read(ROOT + '/src/content/player-assets.js');
     const popupCssSrc = read(ROOT + '/src/popup/popup.css');
     assert(/\.vb-header\s*\{[^}]*touch-action:\s*none;/s.test(playerUiSrc), 'US-14: .vb-header sets touch-action: none');
-    assert(playerUiSrc.includes('@media (max-width: 480px)'), 'US-14: player-ui.js includes mobile responsive breakpoint');
+    assert(playerUiSrc.includes('@media (max-width: 480px)'), 'US-14: player-assets.js (PLAYER_CSS) includes mobile responsive breakpoint');
     assert(popupCssSrc.includes('max-width: 100vw'), 'US-14: popup.css includes max-width: 100vw');
     assert(popupCssSrc.includes('box-sizing: border-box'), 'US-14: popup.css includes box-sizing: border-box');
 
@@ -3202,7 +3230,7 @@ async function testAndroidMobileSuite() {
       };
     };
     globalThis.document = { createElement: () => makeEl() };
-    const uiMod = new Function(stripEsm('src/content/player-ui.js') + '\nreturn { FloatingPlayerUI };')();
+    const uiMod = new Function(stripEsm('src/content/player-assets.js') + '\n' + stripEsm('src/content/player-ui.js') + '\nreturn { FloatingPlayerUI };')();
     const hoverCalls = [];
     let leaveCalls = 0;
     let selectedSec = null;

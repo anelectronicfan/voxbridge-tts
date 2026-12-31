@@ -1,73 +1,9 @@
 import { sendRuntimeMessage } from '../shared/browser-api.js';
-import {
-  MSG,
-  PLAYBACK_MODES,
-  PROVIDER_TYPES,
-  CHUNKING_MODES,
-  CHUNKING_DEFAULT_CHARS,
-  clampKokoroSpeed,
-} from '../shared/constants.js';
+import { MSG, PLAYBACK_MODES, PROVIDER_TYPES, clampKokoroSpeed } from '../shared/constants.js';
 import { splitIntoChunks, formatTextForSpeech } from '../shared/text-processing.js';
-
-function base64ToUint8Array(base64) {
-  const binary = atob(base64);
-  const len = binary.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-export function resolveEffectiveChunking(
-  config,
-  presetId,
-  { chunkingModeOverride = null, chunkMaxCharsOverride = null } = {}
-) {
-  const presets = Array.isArray(config?.presets) ? config.presets : [];
-  const preset =
-    presets.find((p) => p.id === presetId) ||
-    presets.find((p) => p.id === config?.defaultPresetId) ||
-    presets[0] ||
-    null;
-  const settings = config?.settings || {};
-
-  let mode = chunkingModeOverride;
-  if (!mode) {
-    if (preset?.chunkingMode && preset.chunkingMode !== CHUNKING_MODES.INHERIT) {
-      mode = preset.chunkingMode;
-    } else {
-      mode = settings.chunkingMode || CHUNKING_MODES.BALANCED;
-    }
-  }
-
-  let maxChars = null;
-  if (chunkMaxCharsOverride && Number(chunkMaxCharsOverride) > 0) {
-    maxChars = Number(chunkMaxCharsOverride);
-  } else if (chunkingModeOverride) {
-    // Use the sensible default cap for the live-selected mode
-    maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
-  } else if (preset?.chunkMaxChars && Number(preset.chunkMaxChars) > 0) {
-    maxChars = Number(preset.chunkMaxChars);
-  } else if (
-    preset?.chunkingMode &&
-    preset.chunkingMode !== CHUNKING_MODES.INHERIT &&
-    preset.chunkingMode !== settings.chunkingMode
-  ) {
-    maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
-  } else if (settings.chunkMaxChars && Number(settings.chunkMaxChars) > 0) {
-    maxChars = Number(settings.chunkMaxChars);
-  } else {
-    maxChars = CHUNKING_DEFAULT_CHARS[mode] || 650;
-  }
-
-  const prefetchCount =
-    preset?.prefetchCount !== null && preset?.prefetchCount !== undefined && preset?.prefetchCount !== ''
-      ? Math.max(0, Math.min(4, Number(preset.prefetchCount)))
-      : Math.max(0, Math.min(4, Number(settings.prefetchCount ?? 2)));
-
-  return { mode, maxChars, prefetchCount };
-}
+import { clampPlaybackRate, resolvePlaybackPreset, resolveEffectiveChunking } from './playback-config.js';
+import { MediaSessionController } from './media-session.js';
+import { AudioOutput, pickWebSpeechVoice } from './audio-output.js';
 
 /**
  * Configurable-chunk TTS playback queue with prefetching,
@@ -98,18 +34,18 @@ export class AudioQueue {
     this.currentAudioGeneratedSpeed = 1.0;
     this.currentPlaybackRate = 1.0;
 
-    // Active playback handles
-    this.audioEl = null;
-    this.audioUrl = null;
-    this.audioCtx = null;
-    this.webAudioSource = null;
-    this.webAudioBuffer = null;
-    this.webAudioStartedAt = 0;
-    this.webAudioStartOffset = 0;
-    this.webAudioRateAtStart = 1.0;
-    this.webAudioPausedOffset = 0;
-    this.webSpeechUtterance = null;
-    this.mediaSessionActive = false;
+    // Active playback handles (HTMLAudio / WebAudio / Web Speech)
+    this.output = new AudioOutput({
+      isCurrent: (sid) => sid === this.sessionId,
+      isPlaying: (sid) => sid === this.sessionId && this.status === 'playing',
+    });
+    this.mediaSession = new MediaSessionController({
+      play: () => this.resume(),
+      pause: () => this.pause(),
+      previoustrack: () => this.prev(),
+      nexttrack: () => this.next(),
+      stop: () => this.stop(),
+    });
   }
 
   clearSkipDebounce() {
@@ -129,15 +65,7 @@ export class AudioQueue {
   }
 
   getActivePresetAndProvider() {
-    if (!this.config) return { preset: null, provider: null };
-    const preset =
-      this.config.presets.find((p) => p.id === this.presetId) ||
-      this.config.presets.find((p) => p.id === this.config.defaultPresetId) ||
-      this.config.presets[0];
-    const provider = preset
-      ? this.config.providers.find((pr) => pr.id === preset.providerId) || this.config.providers[0]
-      : this.config.providers[0];
-    return { preset, provider };
+    return resolvePlaybackPreset(this.config, this.presetId);
   }
 
   getEffectiveChunking() {
@@ -159,99 +87,24 @@ export class AudioQueue {
     this.chunkOffsets = offsets;
   }
 
-  getMediaSession() {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return null;
-    return navigator.mediaSession || null;
-  }
-
-  registerMediaSessionHandlers() {
-    const ms = this.getMediaSession();
-    if (!ms) return;
-    this.mediaSessionActive = true;
-    if (typeof ms.setActionHandler !== 'function') return;
-
-    const actions = [
-      ['play', () => this.resume()],
-      ['pause', () => this.pause()],
-      ['previoustrack', () => this.prev()],
-      ['nexttrack', () => this.next()],
-      ['stop', () => this.stop()],
-    ];
-    for (const [action, handler] of actions) {
-      try {
-        ms.setActionHandler(action, handler);
-      } catch {
-        // Ignore unsupported action handlers on older browsers
-      }
-    }
+  buildMediaMetadata() {
+    if (this.sentences.length === 0) return null;
+    const { preset, provider } = this.getActivePresetAndProvider();
+    const pageTitle =
+      typeof document !== 'undefined' && document?.title ? String(document.title).trim() : '';
+    const title = pageTitle || preset?.name || 'VoxBridge TTS';
+    const artist = preset?.name || provider?.name || 'VoxBridge TTS';
+    const total = this.sentences.length;
+    const chunkNum = Math.min(total, this.currentIndex + 1);
+    return { title, artist, album: `Chunk ${chunkNum} / ${total}` };
   }
 
   clearMediaSession() {
-    this.mediaSessionActive = false;
-    const ms = this.getMediaSession();
-    if (!ms) return;
-    for (const action of ['play', 'pause', 'previoustrack', 'nexttrack', 'stop']) {
-      try {
-        ms.setActionHandler?.(action, null);
-      } catch {
-        // Ignore
-      }
-    }
-    try {
-      ms.playbackState = 'none';
-    } catch {
-      // Ignore
-    }
-    try {
-      ms.metadata = null;
-    } catch {
-      // Ignore
-    }
+    this.mediaSession.clear();
   }
 
   updateMediaSession() {
-    const ms = this.getMediaSession();
-    if (!ms) return;
-
-    if (this.status === 'idle' || this.status === 'stale') {
-      this.clearMediaSession();
-      return;
-    }
-
-    const mappedState =
-      this.status === 'playing'
-        ? 'playing'
-        : this.status === 'paused' || this.status === 'loading'
-          ? 'paused'
-          : 'none';
-
-    if (this.status === 'playing' || this.status === 'paused' || this.status === 'loading') {
-      if (!this.mediaSessionActive) {
-        this.registerMediaSessionHandlers();
-      }
-    }
-
-    try {
-      ms.playbackState = mappedState;
-    } catch {
-      // Ignore
-    }
-
-    if (typeof MediaMetadata === 'function' && this.sentences.length > 0 && mappedState !== 'none') {
-      const { preset, provider } = this.getActivePresetAndProvider();
-      const pageTitle =
-        typeof document !== 'undefined' && document?.title ? String(document.title).trim() : '';
-      const title = pageTitle || preset?.name || 'VoxBridge TTS';
-      const artist = preset?.name || provider?.name || 'VoxBridge TTS';
-      const total = this.sentences.length;
-      const chunkNum = Math.min(total, this.currentIndex + 1);
-      const album = `Chunk ${chunkNum} / ${total}`;
-      try {
-        ms.metadata = new MediaMetadata({ title, artist, album });
-      } catch {
-        // Ignore
-      }
-    }
+    this.mediaSession.update(this.status, () => this.buildMediaMetadata());
   }
 
   emitState() {
@@ -340,14 +193,7 @@ export class AudioQueue {
   }
 
   resolveInitial(config, presetId) {
-    const preset =
-      config.presets.find((p) => p.id === presetId) ||
-      config.presets.find((p) => p.id === config.defaultPresetId) ||
-      config.presets[0];
-    const provider = preset
-      ? config.providers.find((pr) => pr.id === preset.providerId) || config.providers[0]
-      : config.providers[0];
-    return { preset, provider };
+    return resolvePlaybackPreset(config, presetId);
   }
 
   prefetchAhead(fromIndex, sid) {
@@ -514,7 +360,7 @@ export class AudioQueue {
 
       const generatedSpeed = Number(result.generatedSpeed) || 1.0;
       this.currentAudioGeneratedSpeed = generatedSpeed;
-      const playbackRate = Math.min(2.5, Math.max(0.5, (Number(this.speed) || 1.0) / generatedSpeed));
+      const playbackRate = clampPlaybackRate((Number(this.speed) || 1.0) / generatedSpeed);
       this.currentPlaybackRate = playbackRate;
 
       this.status = 'playing';
@@ -548,102 +394,8 @@ export class AudioQueue {
     }
   }
 
-  async playAudioPayload(base64, mimeType, sid, playbackRate = 1.0) {
-    const bytes = base64ToUint8Array(base64);
-    try {
-      await this.playViaHtmlAudio(bytes, mimeType, sid, playbackRate);
-    } catch {
-      if (sid !== this.sessionId || this.status !== 'playing') return;
-      await this.playViaWebAudio(bytes.buffer.slice(0), sid, playbackRate);
-    }
-  }
-
-  playViaHtmlAudio(bytes, mimeType, sid, playbackRate = 1.0) {
-    return new Promise((resolve, reject) => {
-      const blob = new Blob([bytes], { type: mimeType });
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio();
-      audio.src = url;
-      audio.preservesPitch = true;
-      if ('mozPreservesPitch' in audio) audio.mozPreservesPitch = true;
-      if ('webkitPreservesPitch' in audio) audio.webkitPreservesPitch = true;
-      audio.playbackRate = Math.min(2.5, Math.max(0.5, Number(playbackRate) || 1.0));
-
-      this.audioEl = audio;
-      this.audioUrl = url;
-
-      let settled = false;
-      const done = (fn, arg) => {
-        if (settled) return;
-        settled = true;
-        if (this.audioEl === audio) this.audioEl = null;
-        if (this.audioUrl === url) {
-          URL.revokeObjectURL(url);
-          this.audioUrl = null;
-        }
-        fn(arg);
-      };
-
-      audio.onended = () => done(resolve);
-      audio.onerror = () => done(reject, new Error('HTMLAudio playback blocked or failed'));
-
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch((err) => {
-          if (sid !== this.sessionId) done(resolve);
-          else done(reject, err);
-        });
-      }
-    });
-  }
-
-  async playViaWebAudio(arrayBuffer, sid, playbackRate = 1.0) {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) throw new Error('Web Audio API unavailable');
-    if (!this.audioCtx) this.audioCtx = new AudioCtx();
-    if (this.audioCtx.state === 'suspended') await this.audioCtx.resume();
-
-    const decoded = await this.audioCtx.decodeAudioData(arrayBuffer);
-    if (sid !== this.sessionId || this.status !== 'playing') return;
-
-    this.webAudioBuffer = decoded;
-    this.webAudioPausedOffset = 0;
-
-    return this.startWebAudioFromOffset(0, sid, playbackRate);
-  }
-
-  startWebAudioFromOffset(offset, sid, playbackRate = this.currentPlaybackRate || 1.0) {
-    return new Promise((resolve) => {
-      if (!this.audioCtx || !this.webAudioBuffer || sid !== this.sessionId) {
-        resolve();
-        return;
-      }
-      const source = this.audioCtx.createBufferSource();
-      source.buffer = this.webAudioBuffer;
-      const effectiveRate = Math.min(2.5, Math.max(0.5, Number(playbackRate) || 1.0));
-      if (source.playbackRate) {
-        source.playbackRate.value = effectiveRate;
-      }
-      source.connect(this.audioCtx.destination);
-
-      this.webAudioSource = source;
-      this.webAudioStartedAt = this.audioCtx.currentTime;
-      this.webAudioStartOffset = offset;
-      this.webAudioRateAtStart = effectiveRate;
-
-      source.onended = () => {
-        if (this.webAudioSource === source) {
-          this.webAudioSource = null;
-          if (this.status === 'playing' && sid === this.sessionId) {
-            this.webAudioBuffer = null;
-            this.webAudioPausedOffset = 0;
-            resolve();
-          }
-        }
-      };
-
-      source.start(0, offset);
-    });
+  playAudioPayload(base64, mimeType, sid, playbackRate = 1.0) {
+    return this.output.playEncoded(base64, mimeType, sid, playbackRate);
   }
 
   playWithWebSpeech(sentence, preset, sid, { skipCancel = false } = {}) {
@@ -656,37 +408,18 @@ export class AudioQueue {
 
     // Avoid calling speechSynthesis.cancel() unless something is actively speaking/pending
     // (on macOS Firefox, unnecessary cancel() calls can trigger an audio artifact).
-    if (!skipCancel && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
-      window.speechSynthesis.cancel();
-    }
+    if (!skipCancel) this.output.cancelSpeechIfBusy();
     const spokenSentence = formatTextForSpeech(sentence, this.config?.settings) || sentence;
     const utter = new SpeechSynthesisUtterance(spokenSentence);
-    utter.rate = Math.min(2.5, Math.max(0.5, Number(this.speed) || 1.0));
+    utter.rate = clampPlaybackRate(this.speed);
 
-    const voices = window.speechSynthesis.getVoices() || [];
-    let chosenVoice = null;
-    if (preset?.voice) {
-      chosenVoice = voices.find((v) => v.name === preset.voice || v.voiceURI === preset.voice) || null;
-    }
-    if (!chosenVoice && voices.length > 0) {
-      // Avoid macOS novelty voices (Albert, Bad News, Bells, Zarvox, etc.) if Firefox defaults to index 0
-      const novelty = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox)$/i;
-      chosenVoice =
-        voices.find((v) => /^(Samantha|Daniel|Alex|Karen|Moira|Tessa|Serena|Ava|Allison|Google US English)$/i.test(v.name)) ||
-        voices.find((v) => /^en/i.test(v.lang) && !novelty.test(v.name) && v.default) ||
-        voices.find((v) => /^en/i.test(v.lang) && !novelty.test(v.name)) ||
-        null;
-    }
+    const chosenVoice = pickWebSpeechVoice(window.speechSynthesis.getVoices() || [], preset?.voice);
     if (chosenVoice) {
       utter.voice = chosenVoice;
     }
 
-    this.webSpeechUtterance = utter;
-
     utter.onend = () => {
-      if (this.webSpeechUtterance === utter) {
-        this.webSpeechUtterance = null;
-      }
+      this.output.releaseUtterance(utter);
       if (sid !== this.sessionId || this.status !== 'playing') return;
       if (this.currentIndex + 1 < this.sentences.length) {
         // Brief breather so macOS speechsynthesisd finishes draining its audio buffer cleanly
@@ -708,7 +441,7 @@ export class AudioQueue {
       this.emitState();
     };
 
-    window.speechSynthesis.speak(utter);
+    this.output.speak(utter);
   }
 
   pause() {
@@ -723,23 +456,8 @@ export class AudioQueue {
       this.notifyKokoroCancel(this.sessionId);
       this.evictPendingPrefetches();
       this.cleanupCurrentAudio();
-    } else if (this.audioEl) {
-      this.audioEl.pause();
-    } else if (this.webAudioSource && this.audioCtx) {
-      const elapsed = Math.max(0, this.audioCtx.currentTime - this.webAudioStartedAt);
-      this.webAudioPausedOffset = Math.max(
-        0,
-        this.webAudioStartOffset + elapsed * (this.webAudioRateAtStart || 1.0)
-      );
-      const src = this.webAudioSource;
-      this.webAudioSource = null;
-      try {
-        src.stop();
-      } catch {
-        // Ignore
-      }
-    } else if (this.webSpeechUtterance && window.speechSynthesis) {
-      window.speechSynthesis.pause();
+    } else {
+      this.output.pause();
     }
 
     this.emitState();
@@ -755,18 +473,15 @@ export class AudioQueue {
     if (this.status !== 'paused') return;
     this.status = 'playing';
 
-    if (this.audioEl) {
-      this.audioEl.play().catch(() => {});
-    } else if (this.webAudioBuffer && this.audioCtx) {
-      const sid = this.sessionId;
-      this.startWebAudioFromOffset(this.webAudioPausedOffset, sid, this.currentPlaybackRate).then(() => {
+    const sid = this.sessionId;
+    const resumed = this.output.resume(sid, this.currentPlaybackRate, {
+      onWebAudioEnded: () => {
         if (sid === this.sessionId && this.status === 'playing') {
           this.playIndex(this.currentIndex + 1, sid);
         }
-      });
-    } else if (this.webSpeechUtterance && window.speechSynthesis) {
-      window.speechSynthesis.resume();
-    } else {
+      },
+    });
+    if (!resumed) {
       this.playIndex(this.currentIndex, this.sessionId);
     }
 
@@ -891,7 +606,7 @@ export class AudioQueue {
 
   setSpeed(newSpeed) {
     const prevSpeed = this.speed;
-    const clamped = Math.min(2.5, Math.max(0.5, Number(newSpeed) || 1.0));
+    const clamped = clampPlaybackRate(newSpeed);
     this.speed = clamped;
 
     const { provider } = this.getActivePresetAndProvider();
@@ -906,18 +621,9 @@ export class AudioQueue {
       }
     }
 
-    const nextRate = Math.min(2.5, Math.max(0.5, clamped / (this.currentAudioGeneratedSpeed || 1.0)));
+    const nextRate = clampPlaybackRate(clamped / (this.currentAudioGeneratedSpeed || 1.0));
     this.currentPlaybackRate = nextRate;
-
-    if (this.audioEl) {
-      this.audioEl.preservesPitch = true;
-      if ('mozPreservesPitch' in this.audioEl) this.audioEl.mozPreservesPitch = true;
-      if ('webkitPreservesPitch' in this.audioEl) this.audioEl.webkitPreservesPitch = true;
-      this.audioEl.playbackRate = nextRate;
-    }
-    if (this.webAudioSource?.playbackRate) {
-      this.webAudioSource.playbackRate.value = nextRate;
-    }
+    this.output.setRate(nextRate);
 
     if (genSpeedChanged && (this.status === 'playing' || this.status === 'loading')) {
       this.prefetchAhead(this.currentIndex, this.sessionId);
@@ -926,42 +632,8 @@ export class AudioQueue {
     this.emitState();
   }
 
-  cleanupCurrentAudio({ skipSpeechCancel = false } = {}) {
-    if (this.audioEl) {
-      this.audioEl.onended = null;
-      this.audioEl.onerror = null;
-      this.audioEl.pause();
-      this.audioEl.src = '';
-      this.audioEl = null;
-    }
-    if (this.audioUrl) {
-      URL.revokeObjectURL(this.audioUrl);
-      this.audioUrl = null;
-    }
-    if (this.webAudioSource) {
-      this.webAudioSource.onended = null;
-      try {
-        this.webAudioSource.stop();
-      } catch {
-        // Ignore
-      }
-      this.webAudioSource = null;
-    }
-    this.webAudioBuffer = null;
-    this.webAudioPausedOffset = 0;
-
-    if (this.webSpeechUtterance) {
-      this.webSpeechUtterance.onend = null;
-      this.webSpeechUtterance.onerror = null;
-      this.webSpeechUtterance = null;
-      if (!skipSpeechCancel) {
-        try {
-          window.speechSynthesis?.cancel();
-        } catch {
-          // Ignore
-        }
-      }
-    }
+  cleanupCurrentAudio(opts = {}) {
+    this.output.cleanup(opts);
   }
 
   stop(emit = true) {
@@ -991,76 +663,5 @@ export class AudioQueue {
     this.clearMediaSession();
     this.onSentenceChange?.(-1, '');
     this.emitState();
-  }
-}
-
-/**
- * Lightweight SPA route watcher (US-11): monitors popstate, hashchange,
- * YouTube's yt-navigate-finish, and periodic URL checks while the HUD is mounted.
- */
-export class SpaRouteWatcher {
-  constructor({ onRouteChange, getHref = () => window.location?.href || '', pollMs = 500 } = {}) {
-    this.onRouteChange = onRouteChange;
-    this.getHref = getHref;
-    this.pollMs = pollMs;
-    this.active = false;
-    this.lastHref = '';
-    this.timer = null;
-    this._boundCheck = () => this.check();
-  }
-
-  start() {
-    this.lastHref = this.getHref();
-    if (this.active) return;
-    this.active = true;
-
-    try {
-      window.addEventListener?.('popstate', this._boundCheck);
-      window.addEventListener?.('hashchange', this._boundCheck);
-      window.addEventListener?.('yt-navigate-finish', this._boundCheck);
-      document.addEventListener?.('yt-navigate-finish', this._boundCheck);
-    } catch {
-      // Ignore in non-DOM environments
-    }
-
-    if (this.pollMs > 0) {
-      this.timer = setInterval(this._boundCheck, this.pollMs);
-    }
-  }
-
-  syncCurrentUrl() {
-    this.lastHref = this.getHref();
-  }
-
-  check() {
-    if (!this.active) return false;
-    const current = this.getHref();
-    if (current && this.lastHref && current !== this.lastHref) {
-      const prev = this.lastHref;
-      this.lastHref = current;
-      this.onRouteChange?.(current, prev);
-      return true;
-    }
-    if (current && !this.lastHref) {
-      this.lastHref = current;
-    }
-    return false;
-  }
-
-  stop() {
-    if (!this.active) return;
-    this.active = false;
-    if (this.timer !== null) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-    try {
-      window.removeEventListener?.('popstate', this._boundCheck);
-      window.removeEventListener?.('hashchange', this._boundCheck);
-      window.removeEventListener?.('yt-navigate-finish', this._boundCheck);
-      document.removeEventListener?.('yt-navigate-finish', this._boundCheck);
-    } catch {
-      // Ignore
-    }
   }
 }
