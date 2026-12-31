@@ -8,7 +8,7 @@ description: >-
   (`docs/debug-reports/DR-NNN-*.md`).
 ---
 
-# VoxBridge Debug Artefact Analyst (Phase B — Shared Suite Consumer)
+# VoxBridge Debug Artefact Analyst (Shared Suite Consumer — `debug-artefact-suite v0.3.1`)
 
 Distills screen recordings, voice memos, and screenshots into concise,
 Git-tracked Markdown reports (`docs/debug-reports/DR-NNN-*.md`) by consuming
@@ -16,9 +16,10 @@ reusable evidence packets from the standalone **`debug-artefact-suite`**
 (`das`) and analyzing bounded media windows inside isolated read-only
 subagents so the main conversation stays at **0 MB inline media**.
 
-> **Compatibility:** `scripts/process-debug-artefacts.py` is a thin shim over
-> `das`. Pass `--legacy` (or run on a machine without `das`) to fall back to
-> the untouched local `extract_debug_media.py`.
+> **Prerequisite:** Requires `debug-artefact-suite` (`das`) installed locally
+> (`DAS_EXE`, `PATH`, or `C:\repos\AntiGravity\debug-artefact-suite\.venv-gpu\Scripts\das.exe`).
+> `scripts/process-debug-artefacts.py` fails fast with setup instructions if
+> `das` is unavailable.
 
 ## Workflow
 

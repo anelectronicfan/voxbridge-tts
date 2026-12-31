@@ -216,16 +216,16 @@
       "title": "Use a standalone debugging and testing suite via a shared artifact connector",
       "story": "As a developer working across projects, I want recordings, screenshots and other evidence ingested and preprocessed by a project-neutral connector that routes relevant evidence to the appropriate repo and accepts repo-specific QA/report parameters, so VoxBridge consumes a shared debugging/testing suite without owning or duplicating its core.",
       "source": "Provided (user request, 30 Dec 2026; shared requirement LP-ART-01)",
-      "status": "planned",
-      "statusLabel": "Planned — Shared Connector Extraction",
+      "status": "done",
+      "statusLabel": "Done (debug-artefact-suite v0.3.1)",
       "relatedFiles": [
         "docs/debug-connector-handoff.md",
+        ".agents/debug-profile.json",
         "scripts/process-debug-artefacts.py",
-        ".agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py",
         ".agents/skills/debug-artefact-analyst/SKILL.md",
         "docs/debug-reports/TEMPLATE.md"
       ],
-      "acceptance": "Read docs/debug-connector-handoff.md; reconcile equivalent client story with the other project and choose one independent implementation. Generic inbox discovers nested files, processes complete artifacts idempotently, preserves every audio stream and timestamps, and may route to zero/one/multiple authorized repos. VoxBridge specifies its own QA, acoustic listening, DR format and story/snapshot handling. Demonstrate multiple consumer profiles, unassigned capture, and compatibility with existing workflows before migration; no raw evidence in Git."
+      "acceptance": "Completed against debug-artefact-suite@v0.3.1 (anelectronicfan/debug-artefact-suite): .agents/debug-profile.json enrolled in C:\\repos\\debug-artefact-store\\config.json; scripts/process-debug-artefacts.py delegates to `das` with fail-fast setup guidance; live triage cycle passed and DR-013 acknowledged; duplicated extract_debug_media.py retired in Phase C."
     }
   ]
 }

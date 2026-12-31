@@ -188,67 +188,10 @@ if (-not $SkipFfmpeg) {
 }
 
 if (-not $SkipGpuVenv) {
-  Write-Step 'Setting up isolated GPU transcription environment (.venv-gpu) with faster-whisper (no PyTorch required)'
-  $TargetPyVer = Get-PyMinorVersion $PyCmd
-  if (-not $TargetPyVer -or [version]$TargetPyVer -lt [version]'3.10' -or [version]$TargetPyVer -ge [version]'3.15') {
-    throw "faster-whisper depends on onnxruntime, which requires Python 3.10-3.14 (found: '$TargetPyVer'). Install Python 3.12 with 'winget install -e --id Python.Python.3.12' and re-run this script, or pass -SkipGpuVenv to skip Whisper setup."
-  }
-
-  $VenvPy = Join-Path $VenvDir 'Scripts\python.exe'
-  if (Test-Path $VenvPy) {
-    $ExistingVenvVer = Get-PyMinorVersion @($VenvPy)
-    if ($ExistingVenvVer -ne $TargetPyVer) {
-      Write-Host "Recreating .venv-gpu (existing Python '$ExistingVenvVer' != target Python '$TargetPyVer')..." -ForegroundColor Yellow
-      Remove-Item -Recurse -Force $VenvDir
-    }
-  }
-  if (-not (Test-Path $VenvPy)) {
-    Invoke-Py $PyCmd @('-m', 'venv', $VenvDir)
-  }
-  & $VenvPy -m pip install --upgrade pip
-  if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed inside .venv-gpu' }
-
-  & $VenvPy -m pip install --upgrade 'faster-whisper>=1.1.0' 'ctranslate2>=4.6.0' 'nvidia-cublas-cu12' 'nvidia-cudnn-cu12'
-  if ($LASTEXITCODE -ne 0) { throw 'Failed to install faster-whisper CUDA packages inside .venv-gpu' }
-
-  Write-Step 'Verifying CTranslate2 CUDA DLL loading & Blackwell float16 support'
-  $VerifyScript = @'
-import os, site
-from pathlib import Path
-
-roots = [Path(p) for p in site.getsitepackages()]
-user_sp = site.getusersitepackages()
-if user_sp:
-    roots.append(Path(user_sp))
-added = []
-for root in roots:
-    nv = root / "nvidia"
-    if not nv.is_dir():
-        continue
-    for b in sorted(nv.glob("*/bin")):
-        resolved = str(b.resolve())
-        os.add_dll_directory(resolved)
-        os.environ["PATH"] = resolved + os.pathsep + os.environ.get("PATH", "")
-        added.append(resolved)
-
-import ctranslate2
-import faster_whisper
-
-count = ctranslate2.get_cuda_device_count()
-print(f"DLL dirs registered: {len(added)}")
-print(f"faster-whisper:      {faster_whisper.__version__}")
-print(f"ctranslate2:         {ctranslate2.__version__}")
-print(f"CUDA device count:   {count}")
-if count > 0:
-    types = sorted(ctranslate2.get_supported_compute_types("cuda"))
-    print(f"CUDA compute types:  {', '.join(types)}")
-    if "float16" not in types:
-        raise RuntimeError("CUDA float16 compute type not available!")
-else:
-    print("WARNING: No CUDA GPU detected by CTranslate2; faster-whisper will fall back to CPU int8.")
-'@
-  $VerifyScript | & $VenvPy -
-  if ($LASTEXITCODE -ne 0) { throw 'CUDA verification failed inside .venv-gpu' }
+  Write-Step 'GPU debug transcription environment now owned by debug-artefact-suite'
+  Write-Host '  Skipping duplicate VoxBridge .venv-gpu creation (US-22 / Phase C complete).' -ForegroundColor Yellow
+  Write-Host '  To set up local RTX 5080 faster-whisper + RapidOCR + telemetry, run:' -ForegroundColor DarkGray
+  Write-Host '    powershell -ExecutionPolicy Bypass -File C:\repos\AntiGravity\debug-artefact-suite\scripts\setup-windows-gpu.ps1 -InitWorkspace' -ForegroundColor DarkGray
 }
 
 if ($CreateArtefactsDir) {
@@ -275,9 +218,9 @@ if (-not $SkipTests) {
 
 Write-Host "`nSetup complete!" -ForegroundColor Green
 Write-Host 'Next steps:'
-Write-Host "  1. Drop recordings (.mp4/.mkv/.mov/.webm/.png) into: $ArtefactsDir"
-Write-Host '  2. Scan pending artefacts:'
-Write-Host '       .\.venv-gpu\Scripts\python.exe scripts\process-debug-artefacts.py --scan'
-Write-Host '  3. Extract compact packets + optional RTX 5080 Whisper transcript index:'
-Write-Host '       .\.venv-gpu\Scripts\python.exe scripts\process-debug-artefacts.py --all-pending'
-Write-Host '  4. Ask Antigravity in this repo to process the pending debug artefacts into docs\debug-reports\DR-NNN.md'
+Write-Host '  1. Drop recordings (.mp4/.mkv/.mov/.webm/.png) into: C:\repos\debug-inbox'
+Write-Host '  2. Scan inbox and VoxBridge queue:'
+Write-Host '       python scripts\process-debug-artefacts.py --scan'
+Write-Host '  3. Process pending artefacts via debug-artefact-suite:'
+Write-Host '       python scripts\process-debug-artefacts.py --all-pending'
+Write-Host '  4. Ask Antigravity in this repo to triage queued debug artefacts into docs\debug-reports\DR-NNN.md'

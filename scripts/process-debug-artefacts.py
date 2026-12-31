@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """
-Phase B compatibility shim for VoxBridge TTS debug-artefact processing (US-22).
+VoxBridge TTS debug-artefact CLI wrapper (US-22 / debug-artefact-suite v0.3.1).
 
-Delegates to the standalone `debug-artefact-suite` (`das`) CLI by default while
-preserving legacy flags and automatic fallback to the untouched local
-`.agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py` when
-`--legacy` is passed or `das` is unavailable on this machine.
+Delegates to the standalone `debug-artefact-suite` (`das`) CLI.
+Fails fast with setup instructions if `das` is not installed.
 """
 
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import re
@@ -22,9 +19,15 @@ from pathlib import Path
 
 PROJECT_ID = "voxbridge"
 ROOT = Path(__file__).resolve().parent.parent
-REPORTS_DIR = ROOT / "docs" / "debug-reports"
-LEGACY_SCRIPT = ROOT / ".agents" / "skills" / "debug-artefact-analyst" / "scripts" / "extract_debug_media.py"
 DEFAULT_DAS_EXE = Path(r"C:\repos\AntiGravity\debug-artefact-suite\.venv-gpu\Scripts\das.exe")
+
+MISSING_DAS_MESSAGE = (
+    "ERROR: debug-artefact-suite (`das`) was not found.\n"
+    "  Set DAS_EXE to your das executable, ensure `das` is on PATH, or install it from:\n"
+    "  https://github.com/anelectronicfan/debug-artefact-suite\n"
+    "    Windows GPU setup: powershell -ExecutionPolicy Bypass -File scripts\\setup-windows-gpu.ps1 -InitWorkspace\n"
+    "    Cross-platform:    pip install -e .  (core requires Python 3.10+ stdlib + ffmpeg/ffprobe)"
+)
 
 
 def _next_dr_id(reports_dir: Path) -> str:
@@ -39,8 +42,8 @@ def _next_dr_id(reports_dir: Path) -> str:
 
 def _find_das() -> str | None:
     env_exe = os.environ.get("DAS_EXE")
-    if env_exe and Path(env_exe).is_file():
-        return str(Path(env_exe).resolve())
+    if env_exe:
+        return str(Path(env_exe).resolve()) if Path(env_exe).is_file() else None
     on_path = shutil.which("das")
     if on_path:
         return on_path
@@ -49,27 +52,16 @@ def _find_das() -> str | None:
     return None
 
 
-def _run_legacy(raw_argv: list[str]) -> int:
-    filtered = [arg for arg in raw_argv if arg != "--legacy"]
-    spec = importlib.util.spec_from_file_location("extract_debug_media", LEGACY_SCRIPT)
-    if spec is None or spec.loader is None:
-        print(f"ERROR: Could not load legacy script {LEGACY_SCRIPT}", file=sys.stderr)
-        return 1
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return int(mod.main(filtered) or 0)
-
-
 def _run_das(das_exe: str, args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run([das_exe, *args])
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="VoxBridge TTS compatibility shim over debug-artefact-suite (`das`)."
+        description="VoxBridge TTS wrapper over standalone debug-artefact-suite (`das`)."
     )
     parser.add_argument("files", nargs="*", help="Optional explicit media files to ingest, route, and dispatch.")
-    parser.add_argument("--repo-root", default=str(ROOT), help="VoxBridge repository root (used for DR numbering / legacy).")
+    parser.add_argument("--repo-root", default=str(ROOT), help="VoxBridge repository root (used for DR numbering).")
     parser.add_argument("--dir", dest="artefacts_dir", default=None, help="Override capture inbox root (defaults to das config / C:\\repos\\debug-inbox).")
     parser.add_argument("--store", dest="store_dir", default=None, help="Optional override for DAS evidence store directory.")
     parser.add_argument("--scan", action="store_true", help="Scan capture inbox and list VoxBridge pending handoffs.")
@@ -90,22 +82,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--ignore-quiet", action="store_true")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--legacy", action="store_true", help="Force legacy local extract_debug_media.py processor.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if "--legacy" in raw_argv:
-        return _run_legacy(raw_argv)
-
     das_exe = _find_das()
     if das_exe is None:
-        print(
-            "NOTE: debug-artefact-suite (`das`) not found; falling back to legacy extract_debug_media.py.",
-            file=sys.stderr,
-        )
-        return _run_legacy(raw_argv)
+        print(MISSING_DAS_MESSAGE, file=sys.stderr)
+        return 1
 
     args = _build_parser().parse_args(raw_argv)
     reports_dir = Path(args.repo_root).expanduser().resolve() / "docs" / "debug-reports"

@@ -40,3 +40,10 @@ Preserve the current `debug-artefact-analyst` skill's QA checklist, DR numbering
 - Branch `chore/das-phase-b-shim` converts `scripts/process-debug-artefacts.py` into a thin compatibility shim over `debug-artefact-suite` (`das`), adding `--queue` and `--ack` while preserving `--scan`, `--all-pending`, `--dir`, and `VOXBRIDGE_ARTEFACTS_DIR`.
 - `.agents/debug-profile.json` is live on `main` (`b5b2237`) and enrolled in `C:\repos\debug-artefact-store\config.json`.
 - `.agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py` remains **untouched** as an automatic fallback (`--legacy` or when `das` is unavailable) until Phase C sign-off.
+
+## Phase C completed (2026-12-31)
+
+- Retired duplicated `.agents/skills/debug-artefact-analyst/scripts/extract_debug_media.py` and removed `--legacy` fallback after live triage verification against `debug-artefact-suite@v0.3.1` (`DR-013` acknowledged via `--ack`).
+- `scripts/process-debug-artefacts.py` now fails fast with clear setup guidance when `das` is absent.
+- `scripts/setup-windows-gpu.ps1` no longer creates a duplicate `faster-whisper` `.venv-gpu` (points to `debug-artefact-suite` instead). Existing local `.venv-gpu` folder was left untouched for manual cleanup.
+- `US-22` marked `done` referencing `debug-artefact-suite@v0.3.1`.
